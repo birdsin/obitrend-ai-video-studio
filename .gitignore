@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+dist/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+uploads/
+models/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
