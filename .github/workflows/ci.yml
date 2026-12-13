@@ -37,3 +37,7 @@ jobs:
       - name: Run backend regression tests
         working-directory: services/api
         run: python -m unittest discover -v
+
+      - name: Run production configuration regression tests
+        working-directory: infra
+        run: python -m unittest test_validate_production -v
