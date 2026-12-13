@@ -4,10 +4,12 @@ from fractions import Fraction
 import json
 from pathlib import Path
 import subprocess
+import wave
 from uuid import UUID, uuid4
 
 from app.project_store import connect
 from app.render_store import JOB_FIELDS, RenderError
+from app.source_audio import RATE, read_segment
 
 MODEL_ID = "imported-mp4"
 MAX_BYTES = 20 * 1024 * 1024
@@ -87,12 +89,48 @@ def normalize(source: Path, destination: Path, ratio: str, trim_start_ms: int = 
         raise RenderError(422, "The selected range could not be extracted cleanly")
 
 
+def normalize_audio(source: Path, destination: Path, trim_start_ms: int, seconds: int):
+    secure_input = [
+        "-protocol_whitelist", "file", "-max_alloc", "67108864", "-threads", "1",
+        "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
+    ]
+    raw = media_command([
+        "ffprobe", "-v", "error", *secure_input, "-select_streams", "a:0",
+        "-show_entries", "format=start_time:stream=codec_name,channels,start_time,duration",
+        "-of", "json", str(source),
+    ], 5, capture=True)
+    try:
+        report = json.loads(raw)
+        track = report["streams"][0]
+        start = Fraction(track["start_time"]) - Fraction(report["format"]["start_time"])
+        end = start + Fraction(track["duration"])
+    except (IndexError, KeyError, ValueError, ZeroDivisionError) as exc:
+        raise RenderError(422, "There is no supported source audio. Import with sound off instead.") from exc
+    offset = Fraction(trim_start_ms, 1000)
+    if track["codec_name"] != "aac" or track["channels"] not in (1, 2) or offset >= end or offset + seconds <= start:
+        raise RenderError(422, "Choose a range with mono or stereo AAC sound, or import with sound off.")
+    seek = f"{trim_start_ms // 1000}.{trim_start_ms % 1000:03d}"
+    media_command([
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", *secure_input, "-filter_threads", "1",
+        "-ss", seek, "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-map_metadata", "-1", "-map_chapters", "-1",
+        "-af", f"aresample={RATE}:async=1:first_pts=0,apad,atrim=end_sample={seconds * RATE}",
+        "-t", str(seconds), "-ac", "2", "-c:a", "pcm_s16le", "-f", "wav", str(destination),
+    ], 20)
+    try:
+        read_segment(destination, seconds)
+    except (OSError, ValueError, wave.Error, EOFError) as exc:
+        raise RenderError(422, "Source audio could not be retained cleanly") from exc
+
+
 def save(source: Path, directory: Path, owner: UUID, project_id: UUID, ratio: str, trim_start_ms: int = 0,
-              duration_seconds: int = DEFAULT_CLIP_SECONDS):
+              duration_seconds: int = DEFAULT_CLIP_SECONDS, keep_source_audio: bool = False):
     job_id = uuid4()
     destination = directory / f"{job_id}.mp4"
     encoded = source.with_name("normalized.mp4")
-    published = False
+    staged_audio = source.with_name("normalized.wav")
+    audio_path = directory / f"{job_id}.wav"
+    published = []
     try:
         with connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (str(owner),))
@@ -111,17 +149,22 @@ def save(source: Path, directory: Path, owner: UUID, project_id: UUID, ratio: st
             if daily >= 24:
                 raise RenderError(429, "Daily MP4 import limit reached")
             normalize(source, encoded, ratio, trim_start_ms, duration_seconds)
+            if keep_source_audio:
+                normalize_audio(source, staged_audio, trim_start_ms, duration_seconds)
             row = conn.execute(
                 f"""INSERT INTO render_jobs (id, project_id, owner_id, model_id, prompt,
-                      aspect_ratio, duration_seconds, request_id, status, finished_at)
-                    VALUES (%s,%s,%s,%s,'Imported MP4',%s,%s,%s,'completed',now())
+                      aspect_ratio, duration_seconds, request_id, status, finished_at, has_source_audio)
+                    VALUES (%s,%s,%s,%s,'Imported MP4',%s,%s,%s,'completed',now(),%s)
                     RETURNING {JOB_FIELDS}""",
-                (job_id, project_id, owner, MODEL_ID, ratio, duration_seconds, uuid4()),
+                (job_id, project_id, owner, MODEL_ID, ratio, duration_seconds, uuid4(), keep_source_audio),
             ).fetchone()
             encoded.replace(destination)
-            published = True
+            published.append(destination)
+            if keep_source_audio:
+                staged_audio.replace(audio_path)
+                published.append(audio_path)
         return row
     except Exception:
-        if published:
-            destination.unlink(missing_ok=True)
+        for path in published:
+            path.unlink(missing_ok=True)
         raise

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from app import export_store
 from app.clip_timing import MAX_CUT_CLIPS, MAX_CUT_SECONDS
+from app.source_audio import build_track
 
 LOG = logging.getLogger("studio.export")
 MAX_EXPORT = 192 * 1024 * 1024
@@ -22,7 +23,8 @@ class CutTooLarge(ValueError):
 
 def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
              soundtrack_id: UUID | None = None, start_ms: int = 0, volume_percent: int = 100,
-             audio_layers: list[dict] | None = None, duration_seconds: int | None = None):
+             audio_layers: list[dict] | None = None, duration_seconds: int | None = None,
+             source_audio_segments: list[dict] | None = None):
     duration = duration_seconds if duration_seconds is not None else 5 * len(clips)
     if (not 1 <= len(clips) <= MAX_CUT_CLIPS or not len(clips) * 5 <= duration <= MAX_CUT_SECONDS
             or duration > len(clips) * 10 or duration % 5):
@@ -46,10 +48,11 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         temp = Path(directory)
         lines = ["ffconcat version 1.0"]
         byte_count = 0
+        audio_reserve = 1_048_576 + (20_000 * duration if layers or source_audio_segments else 0)
         for i, clip_id in enumerate(clips):
             source = root / "renders" / f"{clip_id}.mp4"
             byte_count += source.stat().st_size
-            if byte_count >= MAX_EXPORT - 1024 * 1024:
+            if byte_count >= MAX_EXPORT - audio_reserve:
                 raise CutTooLarge("Export is too large")
             filename = f"clip-{i}.mp4"
             os.link(source, temp / filename)
@@ -59,27 +62,29 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         final = temp / "cut.mp4"
         cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "concat", "-safe", "1",
                "-protocol_whitelist", "file,pipe", "-i", str(manifest)]
-        for layer in layers:
-            track_id = UUID(str(layer["soundtrack_id"]))
-            audio = root / "soundtracks" / f"{track_id}.wav"
-            cmd += ["-protocol_whitelist", "file,pipe", "-f", "wav", "-i", str(audio)]
+        inputs = [(root / "soundtracks" / f"{UUID(str(layer['soundtrack_id']))}.wav",
+                   layer["start_ms"], layer["volume_percent"]) for layer in layers]
+        if source_audio_segments:
+            source_track = temp / "source-audio.wav"
+            build_track(root, source_track, clips, source_audio_segments, duration)
+            inputs.insert(0, (source_track, 0, 100))
+        for path, _, _ in inputs:
+            cmd += ["-protocol_whitelist", "file,pipe", "-f", "wav", "-i", str(path)]
         cmd += ["-map", "0:v:0", "-c:v", "copy"]
-        if len(layers) == 1:
-            layer = layers[0]
+        if len(inputs) == 1:
+            _, start, gain = inputs[0]
             cmd += ["-map", "1:a:0", "-af",
-                    f"aresample=48000,volume={layer['volume_percent'] / 100:.2f},adelay={layer['start_ms']}:all=1,apad"]
-        elif layers:
+                    f"aresample=48000,volume={gain / 100:.2f},adelay={start}:all=1,apad"]
+        elif inputs:
             chains = []
-            for index, layer in enumerate(layers, start=1):
-                gain = layer["volume_percent"] / 100
-                delay = layer["start_ms"]
+            for index, (_, delay, gain) in enumerate(inputs, start=1):
                 chains.append(f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
-                              f"volume={gain:.2f},adelay={delay}:all=1[l{index}]")
-            inputs = "".join(f"[l{i}]" for i in range(1, len(layers) + 1))
-            chains.append(f"{inputs}amix=inputs={len(layers)}:duration=longest:normalize=0:dropout_transition=0,"
+                              f"volume={gain / 100:.2f},adelay={delay}:all=1[l{index}]")
+            labels = "".join(f"[l{i}]" for i in range(1, len(inputs) + 1))
+            chains.append(f"{labels}amix=inputs={len(inputs)}:duration=longest:normalize=0:dropout_transition=0,"
                           "alimiter=limit=0.95:level=0:latency=1,apad[audio]")
             cmd += ["-filter_complex", ";".join(chains), "-map", "[audio]"]
-        if layers:
+        if inputs:
             cmd += ["-c:a", "aac", "-b:a", "160k", "-t", str(duration)]
         cmd += ["-movflags", "+faststart", "-fs", str(MAX_EXPORT), str(final)]
         subprocess.run(cmd, check=True, timeout=300, stdout=subprocess.DEVNULL)
@@ -100,7 +105,7 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
                 or abs(float(video[0]["duration"])-duration) > .1
                 or (video[0]["width"], video[0]["height"]) != expected):
             raise ValueError("Output duration or format did not match the requested cut")
-        if layers:
+        if inputs:
             if len(audio) != 1 or audio[0]["codec_name"] != "aac" or abs(float(audio[0]["duration"])-duration) > .1:
                 raise ValueError("Output did not contain a full-length AAC track")
         elif audio:
@@ -128,7 +133,7 @@ def main():
         try:
             result = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
                               job["soundtrack_id"], job["audio_start_ms"], job["audio_volume_percent"], job["audio_layers"],
-                              duration_seconds=job["duration_seconds"])
+                              duration_seconds=job["duration_seconds"], source_audio_segments=job["source_audio_segments"])
         except Exception as exc:
             LOG.error("Export %s did not complete (%s)", job["id"], type(exc).__name__)
             try:

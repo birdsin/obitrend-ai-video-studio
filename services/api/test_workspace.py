@@ -440,6 +440,74 @@ class PostgresWorkspace(unittest.TestCase):
             self.assertLess(peaks[0], 10)
             self.assertGreater(peaks[1], 1000)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_opted_in_import_sound_follows_trim_and_mixes_with_wav(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        root = Path(os.environ["PRIVATE_MEDIA_ROOT"])
+        source = root / "camera.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=320x180:r=24:d=8",
+            "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=5",
+            "-af", "adelay=3000", "-c:a", "aac", "-c:v", "libx264", "-threads", "1", str(source),
+        ], check=True, timeout=30)
+        path = "/api/generations/import?project_id=" + pid + "&trim_start_ms=2500"
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT":"true", "ENABLE_CPU_EXPORT":"true"}):
+            silent = self.client.post(path, headers=self.owner, content=source.read_bytes())
+            audible = self.client.post(path + "&keep_source_audio=true", headers=self.owner, content=source.read_bytes())
+            self.assertEqual(silent.status_code, 201, silent.text)
+            self.assertEqual(audible.status_code, 201, audible.text)
+            self.assertFalse(silent.json()["has_source_audio"])
+            self.assertTrue(audible.json()["has_source_audio"])
+            first, second = silent.json()["id"], audible.json()["id"]
+            preview = "/api/generations/" + second + "/source-audio"
+            self.assertEqual(self.client.get(preview, headers=self.other).status_code, 404)
+            self.assertEqual(self.client.get(preview, headers=self.owner).status_code, 200)
+            self.assertEqual(self.client.get("/api/generations/" + first + "/source-audio",
+                                             headers=self.owner).status_code, 404)
+            silent_file = root / "renders" / (first + ".mp4")
+            no_audio = self.client.post("/api/generations/import?project_id=" + pid + "&keep_source_audio=true",
+                                         headers=self.owner, content=silent_file.read_bytes())
+            self.assertEqual(no_audio.status_code, 422, no_audio.text)
+            wav = io.BytesIO()
+            with wave.open(wav, "wb") as track:
+                track.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                track.writeframes(b"".join(struct.pack("<h", int(10000*math.sin(i*2*math.pi*440/48000))) for i in range(96000)))
+            track = self.client.post(project + "/soundtracks?name=Separate+WAV", headers=self.owner, content=wav.getvalue())
+            self.assertEqual(track.status_code, 201, track.text)
+            request = {"project_id":pid,"clip_ids":[first, second],"audio_layers":[
+                {"soundtrack_id":track.json()["id"],"start_ms":4500,"volume_percent":50}
+            ]}
+            queued = self.client.post("/api/exports", headers=self.owner, json=request)
+            self.assertEqual(queued.status_code, 202, queued.text)
+            self.assertTrue(queued.json()["has_source_audio"])
+            worker = uuid4()
+            job = export_store.claim(worker)
+            self.assertEqual(job["source_audio_segments"], [
+                {"clip_id":second,"start_seconds":5,"duration_seconds":5}
+            ])
+            output = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
+                              audio_layers=job["audio_layers"], duration_seconds=job["duration_seconds"],
+                              source_audio_segments=job["source_audio_segments"])
+            self.assertTrue(export_store.finish(worker, job["id"]))
+            self.assertEqual(self.client.get("/api/exports/" + queued.json()["id"] + "/download",
+                                             headers=self.owner).status_code, 200)
+            def band(moment, frequency):
+                pcm = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-ss", str(moment), "-i", str(output), "-t", "0.2", "-vn",
+                    "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+                ], timeout=10)
+                samples = [sample[0] for sample in struct.iter_unpack("<h", pcm)]
+                angle = 2*math.pi*frequency/8000
+                return 2*math.hypot(sum(n*math.cos(i*angle) for i,n in enumerate(samples)),
+                                   sum(n*math.sin(i*angle) for i,n in enumerate(samples))) / len(samples)
+            self.assertLess(band(2, 1000), 50)      # First clip was opted out.
+            self.assertLess(band(5.1, 1000), 50)    # Camera sound starts at 5.5s after trimming.
+            self.assertGreater(band(5.8, 1000), 500)
+            self.assertGreater(band(5.8, 440), 1000)  # Added layer overlaps the camera sound.
+            self.assertGreater(band(7, 1000), 500)
+            self.assertLess(band(7, 440), 50)
+
     def test_cut_draft_restores_order_audio_and_protects_revisions(self):
         pid = self.project().rsplit("/", 1)[1]
         other_project = self.project(self.other).rsplit("/", 1)[1]

@@ -5,7 +5,7 @@ from app.project_store import connect
 
 MODEL_ID = "wan2.2-ti2v-5b"
 JOB_FIELDS = """id, project_id, model_id, duration_seconds, aspect_ratio,
-                status, error, created_at, started_at, finished_at"""
+                status, error, created_at, started_at, finished_at, has_source_audio"""
 
 
 class RenderError(Exception):

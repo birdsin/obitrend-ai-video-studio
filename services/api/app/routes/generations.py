@@ -47,6 +47,7 @@ async def import_generation(
     project_id: UUID, request: Request,
     trim_start_ms: Annotated[int, Query(ge=0, le=clip_import.MAX_START_MS)] = 0,
     duration_seconds: Literal["5", "10"] = "5",
+    keep_source_audio: bool = False,
     owner: UUID = Depends(current_owner),
 ):
     project = await run_in_threadpool(get_project, owner, project_id)
@@ -72,7 +73,8 @@ async def import_generation(
                         raise HTTPException(413, "Choose an MP4 up to 20 MiB")
                     await run_in_threadpool(upload.write, part)
             return await run_in_threadpool(
-                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"], trim_start_ms, int(duration_seconds)
+                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"], trim_start_ms,
+                int(duration_seconds), keep_source_audio,
             )
     except TimeoutError as exc:
         raise HTTPException(408, "The upload took too long. Try again with a smaller MP4") from exc
@@ -107,4 +109,17 @@ def download_generation(job_id: UUID, owner: UUID = Depends(current_owner)):
     if not path.is_file():
         raise HTTPException(404, "Completed render not found")
     return FileResponse(path, filename=f"obitrend-{job_id}.mp4", media_type="video/mp4",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{job_id}/source-audio")
+def get_source_audio(job_id: UUID, owner: UUID = Depends(current_owner)):
+    job = render_store.get_job(owner, job_id)
+    root = os.getenv("PRIVATE_MEDIA_ROOT")
+    if not job or job["status"] != "completed" or not job["has_source_audio"] or not root:
+        raise HTTPException(404, "Retained audio not found")
+    path = Path(root) / "renders" / f"{job_id}.wav"
+    if not path.is_file():
+        raise HTTPException(404, "Retained audio not found")
+    return FileResponse(path, media_type="audio/wav",
                         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

@@ -4,7 +4,7 @@ import {useEffect, useRef, useState} from "react";
 import {api, json} from "./session";
 import {CutPanel} from "./cut-panel";
 
-type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string; duration_seconds: number};
+type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string; duration_seconds: number; has_source_audio: boolean};
 export type CompletedClip = Pick<Job, "id" | "created_at" | "model_id" | "duration_seconds">;
 type Asset = {id: string; asset_id: string; name: string};
 export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, onDraftDirty}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void; onDraftDirty: (dirty: boolean) => void}) {
@@ -13,6 +13,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
   const [footage, setFootage] = useState<{file: File; url: string} | null>(null);
   const [trimStart, setTrimStart] = useState("0");
   const [clipLength, setClipLength] = useState(5);
+  const [keepSourceAudio, setKeepSourceAudio] = useState(false);
   const [sourceDuration, setSourceDuration] = useState<number | null>(null);
   const sourceVideo = useRef<HTMLVideoElement>(null);
   const maxStart = Math.max(0, Math.floor(Math.min(sourceDuration ?? 30, 30) * 1000) / 1000 - clipLength);
@@ -24,6 +25,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [audioPreview, setAudioPreview] = useState<string | null>(null);
   const request = useRef<{signature: string; key: string} | null>(null);
   const listUrl = "/generations?project_id=" + projectId;
   const running = jobs.some(j => j.status === "queued" || j.status === "running");
@@ -45,6 +47,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
     return () => {live = false; clearTimeout(timer);};
   }, [listUrl, running]);
   useEffect(() => {onCompletedChange(jobs.filter(j => j.status === "completed"));}, [jobs, onCompletedChange]);
+  useEffect(() => () => {if (audioPreview) URL.revokeObjectURL(audioPreview);}, [audioPreview]);
   useEffect(() => () => {if (preview) URL.revokeObjectURL(preview);}, [preview]);
 
   async function run(fn: () => Promise<void>) {
@@ -87,7 +90,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
       if (!file || busy || !validTrim) return;
       void run(async () => {
         if (file.size > 20 * 1024 * 1024) throw new Error("Choose an MP4 up to 20 MiB.");
-        const query = new URLSearchParams({project_id: projectId, trim_start_ms: String(trimMs), duration_seconds: String(clipLength)});
+        const query = new URLSearchParams({project_id: projectId, trim_start_ms: String(trimMs), duration_seconds: String(clipLength), keep_source_audio: String(keepSourceAudio)});
         const job: Job = await api("/generations/import?" + query, {
           method: "POST", headers: {"Content-Type": "video/mp4"}, body: file,
         });
@@ -96,12 +99,13 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
         setFootage(null);
         setTrimStart("0");
         setClipLength(5);
+        setKeepSourceAudio(false);
         setSourceDuration(null);
-        setNotice(`MP4 imported from ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+clipLength).toFixed(3)}s. Your clip is ready to assign or add to a cut.`);
+        setNotice(`MP4 imported from ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+clipLength).toFixed(3)}s. ${job.has_source_audio ? "Original sound will play in exported cuts." : "Your clip is ready to assign or add to a cut."}`);
       });
     }}>
       <h3>Import your own MP4</h3>
-      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Pick a five- or ten-second range that fits in the source. Studio removes the original audio and fits the clip to your project without cropping.</p>
+      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Pick a five- or ten-second range that fits in the source. Studio fits the clip to your project without cropping. Imports are silent unless you choose to keep the original sound in cuts.</p>
       <div className="controls">
         <label>MP4 footage<input type="file" accept="video/mp4,.mp4" disabled={busy} required
           onChange={e => {
@@ -118,6 +122,9 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
           max={maxStart.toFixed(3)} step={0.001} value={trimStart} required disabled={!footage || busy}
           onChange={e => setTrimStart(e.target.value)} /></label>
       </div>
+      <label><span><input type="checkbox" checked={keepSourceAudio} disabled={!footage || busy}
+        onChange={e => setKeepSourceAudio(e.target.checked)} /> Keep original sound in cuts</span></label>
+      {keepSourceAudio && <p className="fineprint">Supports mono or stereo AAC. The clip MP4 stays silent; you can listen to its retained audio separately.</p>}
       {footage && <div>
         <video key={footage.url} ref={sourceVideo} className="referencePreview" src={footage.url}
           aria-label="Local source preview" controls muted playsInline preload="metadata" onLoadedMetadata={e => {
@@ -141,9 +148,13 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
       <summary>Clip history ({jobs.length})</summary>
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => setJobs(await api(listUrl)))}>Refresh clips</button>
       <ul className="referenceList">{jobs.map(j => <li key={j.id} className="shotCard">
-        <p>{j.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(j.created_at).toLocaleString()} · {j.duration_seconds}s · {j.status}</p>
+        <p>{j.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(j.created_at).toLocaleString()} · {j.duration_seconds}s · {j.status}{j.has_source_audio ? " · Original sound retained" : ""}</p>
         {j.error && <p>{j.error}</p>}
         {j.status === "completed" && <div className="controls">
+          {j.has_source_audio && <button className="secondary" disabled={busy}
+            onClick={() => void run(async () => setAudioPreview(URL.createObjectURL(
+              await api("/generations/" + j.id + "/source-audio", {}, true)
+            )))}>Listen to original sound</button>}
           <button className="secondary" disabled={busy} onClick={() => void run(async () => setPreview(URL.createObjectURL(await api("/generations/" + j.id + "/download", {}, true))))}>Play</button>
           <button className="secondary" disabled={busy} onClick={() => void run(async () => {
             const blob = await api("/generations/" + j.id + "/download", {}, true);
@@ -157,6 +168,8 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
         </div>}
       </li>)}</ul>
     </details>
+    {audioPreview && <div><audio aria-label="Retained original sound" controls src={audioPreview} />
+      <button className="secondary" onClick={() => setAudioPreview(null)}>Close audio preview</button></div>}
     {preview && <div><video className="referencePreview" playsInline controls src={preview} />
       <button className="secondary" onClick={() => setPreview(null)}>Close preview</button></div>}
     <CutPanel onDraftDirty={onDraftDirty} projectId={projectId} clips={jobs.filter(j => j.status === "completed")} />

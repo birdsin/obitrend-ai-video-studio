@@ -3,13 +3,13 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
-from app.clip_timing import MAX_CUT_SECONDS, clip_lengths
+from app.clip_timing import MAX_CUT_SECONDS, completed_clips
 from app.project_store import connect
 from app.render_store import RenderError
 
 FIELDS = """id, project_id, status, error, aspect_ratio, soundtrack_id,
             audio_start_ms, audio_volume_percent, audio_layers,
-            duration_seconds, created_at"""
+            duration_seconds, jsonb_array_length(source_audio_segments) > 0 AS has_source_audio, created_at"""
 
 
 def expire(conn):
@@ -20,10 +20,16 @@ def expire(conn):
 
 
 def validate_media(conn, owner, project_id, aspect_ratio, clips, layers, soundtrack_id=None):
-    lengths = clip_lengths(conn, owner, project_id, aspect_ratio, clips)
-    if len(lengths) != len(set(clips)):
+    available = completed_clips(conn, owner, project_id, aspect_ratio, clips)
+    if len(available) != len(set(clips)):
         raise RenderError(422, "Choose only completed clips from this project")
-    duration = sum(lengths[str(id_)] for id_ in clips)
+    duration, segments = 0, []
+    for id_ in clips:
+        row = available[str(id_)]
+        length = row["duration_seconds"]
+        if row["has_source_audio"]:
+            segments.append({"clip_id": str(id_), "start_seconds": duration, "duration_seconds": length})
+        duration += length
     if duration > MAX_CUT_SECONDS:
         raise RenderError(422, f"A cut can be at most {MAX_CUT_SECONDS} seconds")
     if len(layers) > 4 or any(not 0 <= layer["start_ms"] < duration * 1000 for layer in layers):
@@ -38,7 +44,7 @@ def validate_media(conn, owner, project_id, aspect_ratio, clips, layers, soundtr
         ).fetchall()
         if {track["id"] for track in owned} != track_ids:
             raise RenderError(422, "Choose audio from this project")
-    return duration
+    return duration, segments
 
 
 def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUID | None = None,
@@ -55,7 +61,7 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
             raise RenderError(422, "Select a soundtrack before setting its timing or volume")
         if layers and soundtrack_id:
             raise RenderError(422, "Use a single soundtrack or audio layers, not both")
-        duration = validate_media(conn, owner, project_id, project["aspect_ratio"], clips, layers, soundtrack_id)
+        duration, segments = validate_media(conn, owner, project_id, project["aspect_ratio"], clips, layers, soundtrack_id)
         if not 0 <= start_ms < duration * 1000 or not 0 <= volume_percent <= 100:
             raise RenderError(422, "Start the soundtrack before the cut ends and use 0–100% volume")
         expire(conn)
@@ -64,8 +70,9 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
                 WHERE owner_id=%s AND project_id=%s AND clip_ids=%s AND status IN ('queued','running')
                   AND soundtrack_id IS NOT DISTINCT FROM %s::uuid
                   AND audio_start_ms=%s AND audio_volume_percent=%s AND audio_layers=%s
+                  AND source_audio_segments=%s
                 ORDER BY created_at DESC LIMIT 1""",
-            (owner, project_id, clips, soundtrack_id, start_ms, volume_percent, Jsonb(layers)),
+            (owner, project_id, clips, soundtrack_id, start_ms, volume_percent, Jsonb(layers), Jsonb(segments)),
         ).fetchone()
         if existing:
             return existing
@@ -83,9 +90,9 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
             raise RenderError(429, "Daily export limit reached")
         return conn.execute(
             f"""INSERT INTO video_exports
-                (id,project_id,owner_id,clip_ids,aspect_ratio,soundtrack_id,audio_start_ms,audio_volume_percent,audio_layers,duration_seconds)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {FIELDS}""",
-            (uuid4(),project_id,owner,clips,project["aspect_ratio"],soundtrack_id,start_ms,volume_percent,Jsonb(layers),duration),
+                (id,project_id,owner_id,clip_ids,aspect_ratio,soundtrack_id,audio_start_ms,audio_volume_percent,audio_layers,duration_seconds,source_audio_segments)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {FIELDS}""",
+            (uuid4(),project_id,owner,clips,project["aspect_ratio"],soundtrack_id,start_ms,volume_percent,Jsonb(layers),duration,Jsonb(segments)),
         ).fetchone()
 
 

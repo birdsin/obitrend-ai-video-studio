@@ -5,7 +5,7 @@ import {MAX_CUT_CLIPS, MAX_CUT_SECONDS} from "./cut-limits";
 import {api, json} from "./session";
 import {SoundtrackPicker, type AudioKind, type AudioLayerSelection} from "./soundtrack-picker";
 
-type Cut = {id: string; status: string; duration_seconds: number; error?: string; soundtrack_id?: string; audio_start_ms?: number; audio_volume_percent?: number; audio_layers?: {kind:string; start_ms:number; volume_percent:number}[]};
+type Cut = {id: string; status: string; duration_seconds: number; error?: string; has_source_audio?: boolean; soundtrack_id?: string; audio_start_ms?: number; audio_volume_percent?: number; audio_layers?: {kind:string; start_ms:number; volume_percent:number}[]};
 type Clip = {id: string; created_at: string; model_id: string; duration_seconds: number};
 type PreviewOrder = {clip_ids: string[]; clip_lengths: Record<string,number>; missing_shots: number; planned_seconds: number; preview_seconds: number};
 type CutAudio = {soundtrack_id: string; kind: AudioKind; start_ms: number; volume_percent: number};
@@ -87,7 +87,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   }
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>
-    <p className="fineprint">Join up to {MAX_CUT_CLIPS} completed Studio clips in order, for up to five minutes and 192 MiB. Export a single MP4, with or without layered audio, without starting a new AI render.</p>
+    <p className="fineprint">Join up to {MAX_CUT_CLIPS} completed Studio clips in order, for up to five minutes and 192 MiB. Export a single MP4 without starting a new AI render. Retained original sound plays in the cut alongside any added audio layers.</p>
     <p className="fineprint">Save this cut separately from your screenplay. When you reopen the project, use Load saved cut to pick up where you left off.</p>
     <div className="controls">
       <button type="button" disabled={busy || audioBusy || !dirty || invalidCut} onClick={() => void action(async () => {
@@ -147,7 +147,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
       <summary>Export history ({cuts.length})</summary>
       <button type="button" className="secondary" disabled={busy} onClick={() => void action(async () => setCuts(await api(path)))}>Refresh exports</button>
       <ul className="referenceList">{cuts.map(c => <li className="shotCard" key={c.id}>
-        {c.duration_seconds}s · {c.status}{c.soundtrack_id ? ` · Soundtrack at ${(c.audio_start_ms ?? 0)/1000}s · ${c.audio_volume_percent}%` : ""}{c.error ? " · " + c.error : ""}
+        {c.duration_seconds}s · {c.status}{c.has_source_audio ? " · Includes original sound" : ""}{c.soundtrack_id ? ` · Soundtrack at ${(c.audio_start_ms ?? 0)/1000}s · ${c.audio_volume_percent}%` : ""}{c.error ? " · " + c.error : ""}
         {!!c.audio_layers?.length && <ul>{c.audio_layers.map((layer,i) => <li key={i}>
           {layer.kind === "effect" ? "sound effect" : layer.kind} at {layer.start_ms/1000}s · {layer.volume_percent}%
         </li>)}</ul>}
