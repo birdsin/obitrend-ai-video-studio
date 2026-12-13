@@ -1,0 +1,49 @@
+import os
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from app import export_store
+from app.auth import current_owner
+from app.project_store import get_project
+from app.render_store import RenderError
+
+router = APIRouter(prefix="/exports", tags=["exports"])
+
+
+class ExportRequest(BaseModel):
+    project_id: UUID
+    clip_ids: list[UUID] = Field(min_length=1, max_length=24)
+
+
+@router.post("", status_code=202)
+def start_export(payload: ExportRequest, owner: UUID = Depends(current_owner)):
+    if os.getenv("ENABLE_CPU_EXPORT", "") != "true":
+        raise HTTPException(503, "The CPU export worker is not enabled")
+    try:
+        return export_store.enqueue(owner, payload.project_id, payload.clip_ids)
+    except RenderError as exc:
+        raise HTTPException(exc.code, str(exc)) from exc
+
+
+@router.get("")
+def exports(project_id: UUID, owner: UUID = Depends(current_owner)):
+    if not get_project(owner, project_id):
+        raise HTTPException(404, "Project not found")
+    return export_store.list_exports(owner, project_id)
+
+
+@router.get("/{export_id}/download")
+def download(export_id: UUID, owner: UUID = Depends(current_owner)):
+    job = export_store.get(owner, export_id)
+    root = os.getenv("PRIVATE_MEDIA_ROOT")
+    if not job or job["status"] != "completed" or not root:
+        raise HTTPException(404, "Completed export not found")
+    path = Path(root) / "exports" / f"{export_id}.mp4"
+    if not path.is_file():
+        raise HTTPException(404, "Completed export not found")
+    return FileResponse(path, filename=f"obitrend-cut-{export_id}.mp4", media_type="video/mp4",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

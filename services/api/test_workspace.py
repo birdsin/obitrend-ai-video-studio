@@ -16,8 +16,9 @@ from PIL import Image
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from app.main import app
-from app import render_store
+from app import render_store, export_store
 from app.workers.wan import Config, infer_command, verify_output
+from app.workers.assemble import assemble
 
 
 class PublicRoutes(unittest.TestCase):
@@ -166,6 +167,40 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual(self.client.get(url, headers=self.owner).json()["status"], "failed")
         self.assertEqual(self.client.get(url + "/download", headers=self.owner).status_code, 404)
 
+    def test_cpu_export_checks_clip_and_export_ownership(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        clip_id, worker = uuid4(), uuid4()
+        params = {"project_id": pid, "clip_ids": [str(clip_id)]}
+        with psycopg.connect(self.database) as conn:
+            conn.execute(
+                """INSERT INTO render_jobs
+                   (id, project_id, owner_id, model_id, prompt, aspect_ratio, duration_seconds, request_id, status)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (clip_id,pid,self.owner_id,render_store.MODEL_ID,"Synthetic test clip","16:9",5,uuid4(),"completed"),
+            )
+        with patch.dict(os.environ, {"ENABLE_CPU_EXPORT":"false"}):
+            self.assertEqual(self.client.post("/api/exports", headers=self.owner, json=params).status_code, 503)
+        with patch.dict(os.environ, {"ENABLE_CPU_EXPORT":"true"}):
+            self.assertEqual(self.client.post("/api/exports", headers=self.other, json=params).status_code, 404)
+            self.assertEqual(self.client.post("/api/exports", headers=self.owner,
+                              json={**params,"clip_ids":[str(uuid4())]}).status_code, 422)
+            response = self.client.post("/api/exports", headers=self.owner, json=params)
+            self.assertEqual(response.status_code, 202, response.text)
+            export_id = response.json()["id"]
+            again = self.client.post("/api/exports", headers=self.owner, json=params)
+            self.assertEqual(again.json()["id"], export_id)
+        claimed = export_store.claim(worker)
+        self.assertEqual(str(claimed["id"]), export_id)
+        self.assertEqual(claimed["clip_ids"], [clip_id])
+        self.assertTrue(export_store.finish(worker, claimed["id"], "Synthetic check"))
+        listed = self.client.get("/api/exports", headers=self.owner, params={"project_id":pid})
+        self.assertEqual(listed.json()[0]["status"], "failed")
+        self.assertEqual(self.client.get("/api/exports", headers=self.other,
+                         params={"project_id":pid}).status_code, 404)
+        self.assertEqual(self.client.get("/api/exports/"+export_id+"/download",
+                         headers=self.other).status_code, 404)
+
     def delete_worker(self, worker):
         with psycopg.connect(self.database) as conn:
             conn.execute("DELETE FROM render_workers WHERE id=%s", (worker,))
@@ -192,3 +227,26 @@ class RenderOutput(unittest.TestCase):
             verify_output(cfg, path, 1280, 720)
             with self.assertRaises(ValueError):
                 verify_output(cfg, path, 720, 1280)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_assemble_real_mp4_in_selected_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            renders = root / "renders"
+            renders.mkdir()
+            red, blue = uuid4(), uuid4()
+            for clip, color in [(red,"red"),(blue,"blue")]:
+                subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                                "-i", f"color=c={color}:s=1280x720:r=24:d=5", "-an",
+                                "-threads", "2", "-c:v", "libx264", "-pix_fmt",
+                                "yuv420p", str(renders / f"{clip}.mp4")], check=True, timeout=30)
+            cut = assemble(root, uuid4(), [blue,red], "16:9")
+            frames = []
+            for timestamp in ("1","6"):
+                pixel = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", timestamp,
+                                        "-i", str(cut), "-frames:v", "1", "-vf", "scale=2:2",
+                                        "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"],
+                                       check=True, capture_output=True, timeout=30).stdout
+                frames.append(pixel[:3])
+            self.assertGreater(frames[0][2], frames[0][0])
+            self.assertGreater(frames[1][0], frames[1][2])

@@ -21,3 +21,6 @@ app.include_router(generations_router, prefix="/api")
 
 from app.routes.media import router as media_router
 app.include_router(media_router, prefix="/api")
+
+from app.routes.exports import router as exports_router
+app.include_router(exports_router, prefix="/api")

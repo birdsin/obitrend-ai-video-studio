@@ -59,3 +59,7 @@ Generation is off by default. The initial worker aims to produce a **silent five
 ## Android web install
 
 An HTTPS production build includes a Web App Manifest, icons and an offline message. In supported Android browsers, use **Install Studio** when it appears, or the browser’s **Add to Home screen** menu. The service worker does not cache login responses or private projects. This is an installable web app, not an Android APK or a Play Store release. Test sign-in and installation against the deployed HTTPS origin before distribution.
+
+## Assemble and download a cut
+
+Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed five-second clips from a single project for a two-minute maximum silent MP4. There is no audio mixing, external footage import or long-film assembly in this version. The output is private and available only after a duration and format check.

@@ -1,0 +1,98 @@
+"""CPU-only final-cut queue. No model or external service is contacted."""
+from uuid import UUID, uuid4
+
+from app.project_store import connect
+from app.render_store import RenderError
+
+FIELDS = """id, project_id, status, error, aspect_ratio,
+            cardinality(clip_ids) * 5 AS duration_seconds, created_at"""
+
+
+def expire(conn):
+    conn.execute("""UPDATE video_exports SET status='failed', finished_at=now(),
+          error='The export timed out. You can queue a new export.'
+          WHERE (status='running' AND started_at < now() - interval '20 minutes')
+             OR (status='queued' AND created_at < now() - interval '24 hours')""")
+
+
+def enqueue(owner: UUID, project_id: UUID, clips: list[UUID]):
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(7362460152)")
+        project = conn.execute(
+            "SELECT aspect_ratio FROM projects WHERE id=%s AND owner_id=%s", (project_id, owner),
+        ).fetchone()
+        if not project:
+            raise RenderError(404, "Project not found")
+        source_rows = conn.execute(
+            """SELECT id FROM render_jobs WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s
+               AND status='completed' AND aspect_ratio=%s""",
+            (clips, project_id, owner, project["aspect_ratio"]),
+        ).fetchall()
+        if len(source_rows) != len(set(clips)):
+            raise RenderError(422, "Choose only completed clips from this project")
+        expire(conn)
+        existing = conn.execute(
+            f"""SELECT {FIELDS} FROM video_exports
+                WHERE owner_id=%s AND project_id=%s AND clip_ids=%s AND status IN ('queued','running')
+                ORDER BY created_at DESC LIMIT 1""",
+            (owner, project_id, clips),
+        ).fetchone()
+        if existing:
+            return existing
+        pending = conn.execute(
+            "SELECT count(*) AS n FROM video_exports WHERE status IN ('queued','running')",
+        ).fetchone()["n"]
+        if pending >= 12:
+            raise RenderError(429, "The export queue is full")
+        count = conn.execute(
+            """SELECT count(*) AS n FROM video_exports
+               WHERE owner_id=%s AND created_at > now() - interval '24 hours'""",
+            (owner,),
+        ).fetchone()["n"]
+        if count >= 20:
+            raise RenderError(429, "Daily export limit reached")
+        return conn.execute(
+            f"""INSERT INTO video_exports (id, project_id, owner_id, clip_ids, aspect_ratio)
+                VALUES (%s,%s,%s,%s,%s) RETURNING {FIELDS}""",
+            (uuid4(), project_id, owner, clips, project["aspect_ratio"]),
+        ).fetchone()
+
+
+def list_exports(owner: UUID, project_id: UUID):
+    with connect() as conn:
+        expire(conn)
+        return conn.execute(
+            f"""SELECT {FIELDS} FROM video_exports WHERE owner_id=%s AND project_id=%s
+                ORDER BY created_at DESC,id LIMIT 20""", (owner, project_id),
+        ).fetchall()
+
+
+def get(owner: UUID, export_id: UUID):
+    with connect() as conn:
+        expire(conn)
+        return conn.execute(
+            f"SELECT {FIELDS} FROM video_exports WHERE id=%s AND owner_id=%s", (export_id, owner),
+        ).fetchone()
+
+
+def claim(worker_id: UUID):
+    with connect() as conn:
+        expire(conn)
+        return conn.execute(
+            """WITH next AS (
+               SELECT id FROM video_exports WHERE status='queued' ORDER BY created_at,id
+               LIMIT 1 FOR UPDATE SKIP LOCKED
+               )
+               UPDATE video_exports e SET status='running', started_at=now(), worker_id=%s
+               FROM next WHERE e.id=next.id RETURNING e.*""",
+            (worker_id,),
+        ).fetchone()
+
+
+def finish(worker_id: UUID, export_id: UUID, error: str | None = None):
+    with connect() as conn:
+        return conn.execute(
+            """UPDATE video_exports SET status=%s, error=%s, finished_at=now()
+               WHERE id=%s AND worker_id=%s AND status='running'""",
+            ("failed" if error else "completed", error, export_id, worker_id),
+        ).rowcount == 1

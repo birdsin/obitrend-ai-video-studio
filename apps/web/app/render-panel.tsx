@@ -2,6 +2,7 @@
 
 import {useEffect, useRef, useState} from "react";
 import {api, json} from "./session";
+import {CutPanel} from "./cut-panel";
 
 type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string};
 type Asset = {id: string; asset_id: string; name: string};
@@ -90,5 +91,6 @@ export function RenderPanel({projectId, ratio, idea, refs}: {projectId: string; 
     </details>
     {preview && <div><video className="referencePreview" playsInline controls src={preview} />
       <button className="secondary" onClick={() => setPreview(null)}>Close preview</button></div>}
+    <CutPanel projectId={projectId} clips={jobs.filter(j => j.status === "completed")} />
   </section>;
 }
