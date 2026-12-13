@@ -104,7 +104,30 @@ def run(job):
                     if proc.poll() is None:
                         proc.kill()
                         proc.wait()
-            voiced.replace(output)
+            if os.getenv("ENABLE_LIP_SYNC") == "true":
+                synced = output.with_suffix(".synced.mp4")
+                audio = output.with_suffix(".sync.wav")
+                subprocess.run(["ffmpeg","-nostdin","-y","-i",str(voiced),"-vn","-ac","1","-ar","16000",str(audio)],check=True,timeout=60)
+                sync_cmd = [sys.executable,"-c",
+                    "import sys; from pathlib import Path; from lip_sync import synchronize; synchronize(*map(Path,sys.argv[1:]))",
+                    str(output),str(audio),str(synced)]
+                with subprocess.Popen(sync_cmd,cwd=script.parent) as proc:
+                    try:
+                        while proc.poll() is None:
+                            time.sleep(5)
+                            if not heartbeat(jid, attempt):
+                                raise RuntimeError("Job cancelled or lease lost")
+                        if proc.returncode or not synced.is_file():
+                            raise RuntimeError("Lip-sync failed")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait()
+                        audio.unlink(missing_ok=True)
+                synced.replace(output)
+                voiced.unlink(missing_ok=True)
+            else:
+                voiced.replace(output)
         with connect() as conn:
             row = conn.execute("""UPDATE generation_jobs SET completed_shots=%s, updated_at=now()
                 WHERE id=%s AND attempts=%s AND status='running' AND NOT cancel_requested AND lease_until>now()
