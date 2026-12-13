@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_DB: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  api:
+    build: ../services/api
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      PRIVATE_MEDIA_ROOT: /private/media
+      PRIVATE_RENDER_ROOT: /private/render
+    volumes:
+      - ${PRIVATE_MEDIA_HOST:?required}:/private/media
+      - ${PRIVATE_RENDER_HOST:?required}:/private/render
+    depends_on:
+      postgres:
+        condition: service_healthy
+  web:
+    build:
+      context: ../apps/web
+      args:
+        NEXT_PUBLIC_API_URL: ""
+        NEXT_PUBLIC_AUTH_ISSUER: ${AUTH_ISSUER:?required}
+        NEXT_PUBLIC_AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:?required}
+    restart: unless-stopped
+  gateway:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      STUDIO_DOMAIN: ${STUDIO_DOMAIN:?required}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, api]
+  worker:
+    profiles: ["gpu"]
+    build:
+      context: ..
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      PRIVATE_MEDIA_ROOT: /private/media
+      PRIVATE_RENDER_ROOT: /private/render
+    volumes:
+      - ${PRIVATE_MEDIA_HOST:?required}:/private/media:ro
+      - ${PRIVATE_RENDER_HOST:?required}:/private/render
+      - ${MODEL_HOST:?required}:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
