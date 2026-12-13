@@ -3,12 +3,12 @@ from app.project_store import connect
 
 def claim():
     with connect() as conn:
-        conn.execute("""UPDATE generation_jobs SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
+        conn.execute("""UPDATE generation_jobs SET status=CASE WHEN cancel_requested THEN 'cancelled' WHEN attempts < 3 THEN 'queued' ELSE 'failed' END,
             lease_until=NULL, updated_at=now() WHERE status='running' AND lease_until < now()""")
         return conn.execute("""WITH candidate AS (
             SELECT id FROM generation_jobs WHERE status='queued' AND NOT cancel_requested
             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-            UPDATE generation_jobs j SET status='running', attempts=attempts+1,
+            UPDATE generation_jobs j SET status='running', attempts=attempts+1, completed_shots=0,
             lease_until=now()+interval '5 minutes', updated_at=now()
             FROM candidate WHERE j.id=candidate.id RETURNING j.*""").fetchone()
 
