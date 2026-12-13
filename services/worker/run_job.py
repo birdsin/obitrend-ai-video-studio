@@ -28,13 +28,18 @@ def run(job):
             from uuid import UUID
             asset = UUID(str(shot["reference_ids"][0]))
             with connect() as conn:
-                ref = conn.execute("""SELECT m.id FROM media_assets m JOIN project_references r
+                ref = conn.execute("""SELECT m.id, r.kind, r.name, r.description, r.locked FROM media_assets m JOIN project_references r
                     ON r.asset_id=m.id AND r.project_id=m.project_id AND r.owner_id=m.owner_id
                     WHERE m.id=%s AND m.project_id=%s AND m.owner_id=%s""",
                     (asset, job["project_id"], job["owner_id"])).fetchone()
             image = Path(os.environ["PRIVATE_MEDIA_ROOT"]) / str(asset)
             if not ref or not image.is_file():
                 raise RuntimeError("Approved reference unavailable")
+            if ref["locked"]:
+                prompt += ("\nApproved continuity reference: " + ref["kind"] + " — " + ref["name"]
+                           + "\n" + ref["description"]
+                           + "\nPreserve visible identity, proportions, clothing, colors and architecture where applicable. Do not redesign the approved reference.")
+                cmd[cmd.index("--prompt")+1] = prompt
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
         elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
