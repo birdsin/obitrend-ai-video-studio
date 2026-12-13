@@ -8,6 +8,7 @@ class FilmShot(BaseModel):
     dialogue: str = Field(default="", max_length=4000)
     camera: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    clip_id: UUID | None = None
 
 class Scene(BaseModel):
     title: str = Field(min_length=1, max_length=160)
@@ -24,6 +25,8 @@ class Screenplay(BaseModel):
 
     @model_validator(mode="after")
     def check_runtime(self):
+        if sum(len(scene.shots) for scene in self.scenes) > 600:
+            raise ValueError("Projects support at most 600 shots")
         if sum(s.duration_seconds for scene in self.scenes for s in scene.shots) != self.target_duration_seconds:
             raise ValueError("Shot durations must match the target runtime")
         return self
