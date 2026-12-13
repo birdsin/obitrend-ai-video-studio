@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from anyio import fail_after
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, StringConstraints
@@ -43,7 +43,11 @@ import_slots = BoundedSemaphore(2)
 
 
 @router.post("/import", status_code=201)
-async def import_generation(project_id: UUID, request: Request, owner: UUID = Depends(current_owner)):
+async def import_generation(
+    project_id: UUID, request: Request,
+    trim_start_ms: Annotated[int, Query(ge=0, le=clip_import.MAX_START_MS)] = 0,
+    owner: UUID = Depends(current_owner),
+):
     project = await run_in_threadpool(get_project, owner, project_id)
     if not project:
         raise HTTPException(404, "Project not found")
@@ -67,7 +71,7 @@ async def import_generation(project_id: UUID, request: Request, owner: UUID = De
                         raise HTTPException(413, "Choose an MP4 up to 20 MiB")
                     await run_in_threadpool(upload.write, part)
             return await run_in_threadpool(
-                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"]
+                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"], trim_start_ms
             )
     except TimeoutError as exc:
         raise HTTPException(408, "The upload took too long. Try again with a smaller MP4") from exc

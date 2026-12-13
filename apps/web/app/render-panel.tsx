@@ -10,7 +10,15 @@ type Asset = {id: string; asset_id: string; name: string};
 export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, onDraftDirty}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void; onDraftDirty: (dirty: boolean) => void}) {
   const [prompt, setPrompt] = useState(idea);
   const [asset, setAsset] = useState("");
-  const [footage, setFootage] = useState<File | null>(null);
+  const [footage, setFootage] = useState<{file: File; url: string} | null>(null);
+  const [trimStart, setTrimStart] = useState("0");
+  const [sourceDuration, setSourceDuration] = useState<number | null>(null);
+  const sourceVideo = useRef<HTMLVideoElement>(null);
+  const maxStart = sourceDuration === null ? 25 : Math.max(0, Math.min(25, Math.floor(sourceDuration * 1000) / 1000 - 5));
+  const trimMs = Math.round(Number(trimStart) * 1000);
+  const validTrim = Boolean(trimStart.trim()) && Number.isFinite(trimMs) && trimMs >= 0 &&
+    trimMs <= Math.round(maxStart * 1000) && (sourceDuration === null || sourceDuration >= 5);
+  useEffect(() => () => {if (footage) URL.revokeObjectURL(footage.url);}, [footage]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -74,26 +82,53 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
     {supported && <form className="sceneCard" onSubmit={e => {
       e.preventDefault();
       const form = e.currentTarget;
-      const file = footage;
-      if (!file || busy) return;
+      const file = footage?.file;
+      if (!file || busy || !validTrim) return;
       void run(async () => {
         if (file.size > 20 * 1024 * 1024) throw new Error("Choose an MP4 up to 20 MiB.");
-        const job: Job = await api("/generations/import?project_id=" + projectId, {
+        const query = new URLSearchParams({project_id: projectId, trim_start_ms: String(trimMs)});
+        const job: Job = await api("/generations/import?" + query, {
           method: "POST", headers: {"Content-Type": "video/mp4"}, body: file,
         });
         setJobs(old => [job, ...old.filter(j => j.id !== job.id)]);
         form.reset();
         setFootage(null);
-        setNotice("MP4 imported. The five-second clip is ready to assign or add to your cut.");
+        setTrimStart("0");
+        setSourceDuration(null);
+        setNotice(`MP4 imported from ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+5).toFixed(3)}s. Your clip is ready to assign or add to a cut.`);
       });
     }}>
       <h3>Import your own MP4</h3>
-      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Studio keeps the first five seconds, removes source audio, and fits the clip to your project without cropping. Add audio in the timeline below.</p>
+      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Pick any five-second range that fits in the source. Studio removes the original audio and fits the clip to your project without cropping.</p>
       <div className="controls">
         <label>MP4 footage<input type="file" accept="video/mp4,.mp4" disabled={busy} required
-          onChange={e => setFootage(e.target.files?.[0] ?? null)} /></label>
-        <button disabled={busy || !footage}>Import MP4</button>
+          onChange={e => {
+            const file = e.target.files?.[0];
+            setFootage(file ? {file, url: URL.createObjectURL(file)} : null);
+            setSourceDuration(null);
+            setTrimStart("0");
+          }} /></label>
+        <label>Trim start (seconds)<input type="number" inputMode="decimal" min={0}
+          max={maxStart.toFixed(3)} step={0.001} value={trimStart} required disabled={!footage || busy}
+          onChange={e => setTrimStart(e.target.value)} /></label>
       </div>
+      {footage && <div>
+        <video key={footage.url} ref={sourceVideo} className="referencePreview" src={footage.url}
+          aria-label="Local source preview" controls muted playsInline preload="metadata" onLoadedMetadata={e => {
+            if (Number.isFinite(e.currentTarget.duration)) setSourceDuration(e.currentTarget.duration);
+          }} />
+        {sourceDuration !== null && <div className="controls">
+          <button type="button" className="secondary" disabled={!validTrim || busy} onClick={() => {
+            if (sourceVideo.current) sourceVideo.current.currentTime = trimMs / 1000;
+          }}>Go to trim start</button>
+          <button type="button" className="secondary" disabled={sourceDuration < 5 || busy} onClick={() => {
+            if (sourceVideo.current) setTrimStart(Math.min(maxStart, sourceVideo.current.currentTime).toFixed(3));
+          }}>Use playhead as trim start</button>
+        </div>}
+        <p className="fineprint">{validTrim ? `Import range: ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+5).toFixed(3)}s`
+          : "Choose a start with at least five seconds of video left."}</p>
+      </div>}
+      <button disabled={busy || !footage || !validTrim}>Import MP4</button>
     </form>}
     <p className="notice" role="status">{notice}</p>
     <details className="sceneCard" open>

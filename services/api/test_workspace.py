@@ -268,6 +268,43 @@ class PostgresWorkspace(unittest.TestCase):
             self.assertEqual(final.status_code, 200)
             self.assertEqual(final.content, path.read_bytes())
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_mp4_trim_selects_later_frames_and_rejects_ranges_past_end(self):
+        pid = self.project().rsplit("/", 1)[1]
+        endpoint = "/api/generations/import?project_id=" + pid
+        root = Path(os.environ["PRIVATE_MEDIA_ROOT"])
+        source = root / "two-colors.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=c=red:s=320x180:r=30:d=2", "-f", "lavfi", "-i",
+                        "color=c=blue:s=320x180:r=30:d=6", "-filter_complex", "concat=n=2:v=1:a=0",
+                        "-an", "-c:v", "libx264", "-g", "240", "-threads", "1", str(source)],
+                       check=True, timeout=30)
+        data = source.read_bytes()
+
+        def open_clip(start):
+            return self.client.post(endpoint + f"&trim_start_ms={start}", headers=self.owner, content=data)
+
+        def first_pixel(clip_id):
+            return subprocess.check_output([
+                "ffmpeg", "-nostdin", "-v", "error", "-i", str(root / "renders" / f"{clip_id}.mp4"),
+                "-frames:v", "1", "-vf", "scale=2:2", "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-",
+            ], timeout=10)[:3]
+
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT": "true"}):
+            for start in (-1, 3001, 25001):
+                self.assertEqual(open_clip(start).status_code, 422)
+            self.assertEqual(list((root / "renders").glob("*.mp4")), [])
+            opening = open_clip(0)
+            self.assertEqual(opening.status_code, 201, opening.text)
+            red = first_pixel(opening.json()["id"])
+            self.assertGreater(red[0], red[2] * 2)
+            for start in (2125, 3000):
+                trimmed = open_clip(start)
+                self.assertEqual(trimmed.status_code, 201, trimmed.text)
+                blue = first_pixel(trimmed.json()["id"])
+                self.assertGreater(blue[2], blue[0] * 2)
+                self.assertEqual(trimmed.json()["duration_seconds"], 5)
+
     def test_cut_draft_restores_order_audio_and_protects_revisions(self):
         pid = self.project().rsplit("/", 1)[1]
         other_project = self.project(self.other).rsplit("/", 1)[1]
