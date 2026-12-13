@@ -71,3 +71,49 @@ def verify(payment_id: UUID, owner: UUID = Depends(current_owner)):
         raise HTTPException(409,"Payment not confirmed")
     except Exception:
         raise HTTPException(502,"Verification temporarily unavailable")
+
+
+import hashlib
+import hmac
+import json
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+
+@router.post("/webhook/paystack")
+async def paystack_webhook(request: Request):
+    if os.getenv("STUDIO_PAYMENT_VERIFICATION_ENABLED") != "true":
+        raise HTTPException(503,"Verification unavailable")
+    secret = os.getenv("STUDIO_PAYSTACK_SECRET_KEY")
+    if not secret:
+        raise HTTPException(503,"Verification unavailable")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body)+len(chunk)>1048576:
+            raise HTTPException(413,"Payload too large")
+        body.extend(chunk)
+    expected = hmac.new(secret.encode(),body,hashlib.sha512).hexdigest()
+    signature = request.headers.get("x-paystack-signature","")
+    if not hmac.compare_digest(expected.encode(),signature.encode()):
+        raise HTTPException(401,"Invalid signature")
+    try:
+        event = json.loads(body)
+        if not isinstance(event,dict):
+            raise ValueError()
+        if event.get("event") != "charge.success":
+            return {"received":True}
+        reference = event["data"]["reference"]
+        if not isinstance(reference,str) or not 1<=len(reference)<=200:
+            raise ValueError()
+    except (ValueError,KeyError,TypeError):
+        raise HTTPException(400,"Invalid event")
+    def confirm():
+        with connect() as conn:
+            payment = conn.execute("""SELECT id,owner_id FROM studio_payment_records
+                WHERE provider='paystack' AND provider_reference=%s""",(reference,)).fetchone()
+        if payment:
+            verify_pending_payment(payment["owner_id"],payment["id"])
+    try:
+        await run_in_threadpool(confirm)
+    except Exception:
+        raise HTTPException(503,"Confirmation temporarily unavailable")
+    return {"received":True}
