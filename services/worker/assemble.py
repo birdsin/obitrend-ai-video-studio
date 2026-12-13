@@ -21,14 +21,18 @@ def assemble(clips, durations, ratio, output):
             raise ValueError("Rendered clip shorter than planned shot")
         dest=output.parent/f"normalized-{i:05d}.mp4"
         vf=f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24"
-        subprocess.run(["ffmpeg","-nostdin","-y","-i",str(clip),"-map","0:v:0","-an","-vf",vf,"-t",str(duration),"-c:v","libx264","-pix_fmt","yuv420p",str(dest)],check=True)
+        has_audio=any(s["codec_type"]=="audio" for s in info["streams"])
+        inputs=["-i",str(clip)]
+        if not has_audio:
+            inputs+=["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
+        subprocess.run(["ffmpeg","-nostdin","-y",*inputs,"-map","0:v:0","-map","0:a:0" if has_audio else "1:a:0","-af","aresample=48000,apad","-ac","2","-c:a","aac","-b:a","192k","-vf",vf,"-t",str(duration),"-c:v","libx264","-pix_fmt","yuv420p",str(dest)],check=True)
         normalized.append(dest)
     manifest=output.parent/"concat.txt"
     manifest.write_text("".join(f"file '{p.name}'\n" for p in normalized))
     subprocess.run(["ffmpeg","-nostdin","-y","-f","concat","-safe","1","-i",str(manifest),"-c","copy","-movflags","+faststart",str(output)],check=True)
     info=probe(output)
     video=next(s for s in info["streams"] if s["codec_type"]=="video")
-    if (video["width"],video["height"])!=(w,h) or abs(float(info["format"]["duration"])-sum(durations))>0.1:
+    if not any(s["codec_type"]=="audio" for s in info["streams"]) or (video["width"],video["height"])!=(w,h) or abs(float(info["format"]["duration"])-sum(durations))>0.1:
         output.unlink(missing_ok=True)
         raise RuntimeError("Final movie validation failed")
     return output
