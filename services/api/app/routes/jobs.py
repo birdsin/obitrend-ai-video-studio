@@ -128,7 +128,7 @@ def project_usage(project_id: UUID, owner: UUID = Depends(current_owner)):
     with connect() as conn:
         if not conn.execute("SELECT id FROM projects WHERE id=%s AND owner_id=%s", (project_id, owner)).fetchone():
             raise HTTPException(404, "Project not found")
-        return conn.execute("""SELECT count(*) AS submitted_jobs,
+        usage = conn.execute("""SELECT count(*) AS submitted_jobs,
             count(*) FILTER (WHERE status='succeeded') AS completed_jobs,
             count(*) FILTER (WHERE status='failed') AS failed_jobs,
             count(*) FILTER (WHERE status='cancelled') AS cancelled_jobs,
@@ -139,3 +139,16 @@ def project_usage(project_id: UUID, owner: UUID = Depends(current_owner)):
             (SELECT count(*) FROM render_usage u JOIN generation_jobs j ON j.id=u.job_id WHERE j.project_id=%s AND j.owner_id=%s) AS render_attempts
             FROM generation_jobs WHERE project_id=%s AND owner_id=%s""",
             (project_id, owner, project_id, owner, project_id, owner)).fetchone()
+
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+    rate = os.getenv("RENDER_HOURLY_COST_NGN", "")
+    usage["estimated_compute_cost_ngn"] = None
+    if rate:
+        try:
+            hourly = Decimal(rate)
+            if not hourly.is_finite() or not 0 <= hourly <= 100000000:
+                raise ValueError("Invalid rate")
+            usage["estimated_compute_cost_ngn"] = str((Decimal(usage["render_elapsed_ms"]) * hourly / Decimal(3600000)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        except (InvalidOperation, ValueError):
+            raise HTTPException(503, "Rendering cost configuration invalid")
+    return usage
