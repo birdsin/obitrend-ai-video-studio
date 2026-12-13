@@ -1,4 +1,5 @@
 import { Workspace } from "./workspace";
+import { InstallStudio } from "./install";
 
 const studios = [
   ["African Cinema", "Build realistic African stories, scenes and films.", "🎬"],
@@ -14,7 +15,7 @@ export default function Home() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="#"><span className="brandMark">O</span><span>OBITREND <small>AI VIDEO STUDIO</small></span></a>
-        <span className="privateLabel">CREATOR STUDIO</span>
+        <div className="headerActions"><InstallStudio /><span className="privateLabel">CREATOR STUDIO</span></div>
       </header>
 
       <section className="hero">
@@ -41,7 +42,7 @@ export default function Home() {
           {["Story & screenplay","Cast & locations","Scenes & shot list","AI generation","Continuity review","Edit & export"].map((s, i) => <div key={s}><b>0{i+1}</b><span>{s}</span></div>)}
         </div>
       </section>
-      <footer>OBITREND AI VIDEO STUDIO <span>Independent platform · Foundation release</span></footer>
+      <footer>OBITREND AI VIDEO STUDIO <span>Independent platform · Preview workspace</span></footer>
     </main>
   );
 }

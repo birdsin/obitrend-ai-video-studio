@@ -46,3 +46,16 @@ Configure a public OpenID Connect web client using authorization code + PKCE, wi
 A signed-in creator can create a private draft, save and reopen a screenplay, upload and lock reference images, and assign them to scenes or shots. The 12-second planner allocates timing only. The locked reference list records which images a shot should use; it does not generate or preserve faces in a render.
 
 `cd services/api && python -m unittest discover -v` runs standalone tests. Set `OBITREND_TEST_DATABASE_URL` to a dedicated disposable database to also run the PostgreSQL, signed JWT, private media and screenplay integration tests. Do not point tests at production. Keep a request body limit at the production reverse proxy (allow about 12 MB for current Studio requests).
+
+## Optional self-hosted rendering
+
+Generation is off by default. The initial worker aims to produce a **silent five-second clip** in landscape or portrait from a prompt and, optionally, one private image. This is not multi-shot rendering, voice, lip-sync, visual identity guarantees or long-film export.
+
+1. Provision an isolated CUDA host separately. Review the [Wan 2.2 source](https://github.com/Wan-Video/Wan2.2) and [TI2V-5B model card](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B), license and hardware requirements before choosing a machine. Pin and review the exact upstream revision and install its dependencies and local weights separately. No weights or paid API credentials belong in this repository.
+2. Install FFmpeg and ffprobe, mount the same private media volume used by the API, and apply migration `003_renders.sql`. Configure a restricted DB login, `WAN_REPO_DIR`, `WAN_CHECKPOINT_DIR`, and optionally `WAN_PYTHON`. Isolate worker networking and set runtime resource limits before accepting public prompts.
+3. In a private test environment, set `ENABLE_SELF_HOSTED_RENDER=true` on the API and the worker, and run `python -m app.workers.wan` from `services/api`. The API accepts new jobs only when it sees a recent worker heartbeat. One worker claims each job; the API releases a download only after an MP4 passes validation. Failed jobs don't retry automatically.
+4. Render one neutral text clip and one image clip, then verify content, five-second duration, playback and private access. The queue and media checks do not substitute for this GPU test. Set global usage and infrastructure limits before enabling public access.
+
+## Android web install
+
+An HTTPS production build includes a Web App Manifest, icons and an offline message. In supported Android browsers, use **Install Studio** when it appears, or the browser’s **Add to Home screen** menu. The service worker does not cache login responses or private projects. This is an installable web app, not an Android APK or a Play Store release. Test sign-in and installation against the deployed HTTPS origin before distribution.

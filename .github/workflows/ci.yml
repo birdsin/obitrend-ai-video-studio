@@ -40,6 +40,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - name: Ensure FFmpeg is available
+        run: command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: pip install -r services/api/requirements.txt
       - run: python -m compileall -q services/api/app
       - working-directory: services/api

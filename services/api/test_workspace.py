@@ -1,5 +1,7 @@
 import io
 import os
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -14,6 +16,8 @@ from PIL import Image
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from app.main import app
+from app import render_store
+from app.workers.wan import Config, infer_command, verify_output
 
 
 class PublicRoutes(unittest.TestCase):
@@ -127,3 +131,64 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual([s["action"] for s in saved["screenplay"]["scenes"][0]["shots"]],
                          ["Enter the room", "Look out the window"])
         self.assertEqual(saved["screenplay"]["scenes"][0]["location_id"], ref_id)
+
+
+    def test_private_render_queue_and_idempotency(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        headers = {**self.owner, "Idempotency-Key": str(uuid4())}
+        payload = {"project_id": pid, "prompt": "A quiet garden", "duration_seconds":5}
+        worker = uuid4()
+        with patch.dict(os.environ, {"ENABLE_SELF_HOSTED_RENDER":"false"}):
+            self.assertEqual(self.client.post("/api/generations", headers=headers, json=payload).status_code, 503)
+        with patch.dict(os.environ, {"ENABLE_SELF_HOSTED_RENDER":"true"}):
+            render_store.heartbeat(worker)
+            self.addCleanup(self.delete_worker, worker)
+            response = self.client.post("/api/generations", headers=headers, json=payload)
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()["id"]
+            again = self.client.post("/api/generations", headers=headers, json=payload)
+            self.assertEqual(again.json()["id"], job_id)
+            self.assertEqual(self.client.post("/api/generations", headers=headers,
+                                             json={**payload,"prompt":"Different"}).status_code, 409)
+            foreign = {**self.other, "Idempotency-Key": str(uuid4())}
+            self.assertEqual(self.client.post("/api/generations", headers=foreign, json=payload).status_code, 404)
+            self.assertEqual(self.client.get("/api/generations", headers=self.other,
+                                            params={"project_id": pid}).status_code, 404)
+        url = "/api/generations/" + job_id
+        self.assertEqual(self.client.get(url, headers=self.other).status_code, 404)
+        self.assertEqual(self.client.get(url + "/download", headers=self.owner).status_code, 404)
+        claimed = render_store.claim(worker)
+        self.assertEqual(str(claimed["id"]), job_id)
+        self.assertIsNone(render_store.claim(uuid4()))
+        self.assertFalse(render_store.finish(uuid4(), claimed["id"]))
+        self.assertTrue(render_store.finish(worker, claimed["id"], "Test worker ended"))
+        self.assertEqual(self.client.get(url, headers=self.owner).json()["status"], "failed")
+        self.assertEqual(self.client.get(url + "/download", headers=self.owner).status_code, 404)
+
+    def delete_worker(self, worker):
+        with psycopg.connect(self.database) as conn:
+            conn.execute("DELETE FROM render_workers WHERE id=%s", (worker,))
+
+
+class RenderOutput(unittest.TestCase):
+    def test_inference_arguments_treat_prompt_as_data(self):
+        root = Path("/tmp")
+        cfg = Config(root, root, root, "python", "ffmpeg", "ffprobe")
+        args = infer_command(cfg, {"aspect_ratio":"9:16","prompt":"Morning in the garden",
+                                  "image_asset_id":None}, root / "test.mp4")
+        self.assertIn("--prompt=Morning in the garden", args)
+        self.assertIn("704*1280", args)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_ffprobe_validates_duration_resolution_and_codec(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "synthetic.mp4"
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                            "-i", "color=c=blue:s=1280x720:r=24:d=5", "-an", "-threads", "2",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=30)
+            cfg = Config(root, root, root, "python", "ffmpeg", "ffprobe")
+            verify_output(cfg, path, 1280, 720)
+            with self.assertRaises(ValueError):
+                verify_output(cfg, path, 720, 1280)

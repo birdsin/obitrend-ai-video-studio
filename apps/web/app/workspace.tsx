@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, auth, configured, json, loadSession } from "./session";
+import { RenderPanel } from "./render-panel";
 
 const studios = [
   ["african_cinema", "African Cinema"], ["animation", "Cartoon & Animation"],
@@ -246,5 +247,6 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
     </form>
     <p ref={status} className="notice" tabIndex={-1} role="status">{notice}</p>
     <p className="fineprint">Locked references are saved with the shot plan. Visual consistency still depends on the rendering model.</p>
+    <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} />
   </>;
 }
