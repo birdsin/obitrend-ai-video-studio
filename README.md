@@ -65,3 +65,7 @@ An HTTPS production build includes a Web App Manifest, icons and an offline mess
 Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed five-second clips from a single project for a two-minute maximum silent MP4. There is no audio mixing, external footage import or long-film assembly in this version. The output is private and available only after a duration and format check.
 
 Assign completed previews to shots in the screenplay, then save it. **Use saved shot order** copies those selections into the assembly list. Unassigned shots are reported and skipped; the preview cut uses five seconds per clip, even if the screenplay calls for longer shots.
+
+## Download subtitles
+
+Save a screenplay with dialogue, then choose **Download screenplay SRT** for your planned timeline or **Download saved preview SRT** for the assigned five-second clips in saved shot order. Preview subtitles only match a cut using **Use saved shot order** without reordering or trimming. Both files preserve the written dialogue and use one estimated cue per speaking shot. They do not transcribe, translate, generate speech or match it to recorded audio.

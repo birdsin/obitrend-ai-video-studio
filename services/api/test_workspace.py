@@ -209,6 +209,8 @@ class PostgresWorkspace(unittest.TestCase):
         first, second, queued, foreign = [uuid4() for _ in range(4)]
         order_endpoint = project + "/preview-order"
         self.assertEqual(self.client.get(order_endpoint, headers=self.owner).status_code, 409)
+        subtitle_endpoint = project + "/subtitles.srt"
+        self.assertEqual(self.client.get(subtitle_endpoint, headers=self.owner).status_code, 409)
         with psycopg.connect(self.database) as conn:
             for clip, parent, owner, status in (
                 (first, pid, self.owner_id, "completed"),
@@ -223,9 +225,9 @@ class PostgresWorkspace(unittest.TestCase):
                     (clip,parent,owner,render_store.MODEL_ID,uuid4(),status),
                 )
         shots = [
-            {"action":"Exterior", "duration_seconds":8, "clip_id":str(second)},
+            {"action":"Exterior", "duration_seconds":8, "clip_id":str(second), "dialogue":"I don reach."},
             {"action":"Interior", "duration_seconds":8, "clip_id":str(first)},
-            {"action":"Cutaway", "duration_seconds":8},
+            {"action":"Cutaway", "duration_seconds":8, "dialogue":"You dey hear me?"},
         ]
         screenplay = {"project_id":pid, "title":"Test film", "target_duration_seconds":24,
                       "scenes":[{"title":"Opening", "shots":shots[:1]},
@@ -243,6 +245,16 @@ class PostgresWorkspace(unittest.TestCase):
             "planned_seconds":24, "preview_seconds":10,
         })
         self.assertEqual(self.client.get(order_endpoint, headers=self.other).status_code, 404)
+        planned = self.client.get(subtitle_endpoint, headers=self.owner)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        self.assertEqual(planned.headers["cache-control"], "private, no-store")
+        self.assertIn('screenplay.srt"', planned.headers["content-disposition"])
+        self.assertIn("00:00:16,000 --> 00:00:24,000\nYou dey hear me?", planned.text)
+        preview = self.client.get(subtitle_endpoint, headers=self.owner, params={"timeline":"preview"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.text, "1\n00:00:00,000 --> 00:00:05,000\nI don reach.\n")
+        self.assertEqual(self.client.get(subtitle_endpoint, headers=self.other).status_code, 404)
+
 
     def delete_worker(self, worker):
         with psycopg.connect(self.database) as conn:

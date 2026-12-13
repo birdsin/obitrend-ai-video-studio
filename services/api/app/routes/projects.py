@@ -2,10 +2,12 @@ from uuid import UUID
 from typing import Literal
 from app.auth import current_owner
 from app.scene_plan import Screenplay
+from app.subtitles import SubtitleTimeline, render_srt
 from app.reference_manifest import ContinuityManifest, Reference
 from app import project_store
 from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated
 from app.film_planner import plan_shots
@@ -98,3 +100,29 @@ def preview_order(project_id: UUID, owner: UUID = Depends(current_owner)):
         "planned_seconds": screenplay["target_duration_seconds"],
         "preview_seconds": 5 * len(clip_ids),
     }
+
+
+@router.get("/{project_id}/subtitles.srt", response_class=Response)
+def download_subtitles(
+    project_id: UUID, timeline: SubtitleTimeline = "screenplay", owner: UUID = Depends(current_owner)
+):
+    project = project_store.get_project(owner, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    screenplay = project.get("screenplay")
+    if not screenplay:
+        raise HTTPException(409, "Save a screenplay before exporting subtitles")
+    if timeline == "preview":
+        assigned = sum(bool(shot.get("clip_id")) for scene in screenplay["scenes"] for shot in scene["shots"])
+        if not assigned:
+            raise HTTPException(409, "Assign and save preview clips before exporting preview subtitles")
+        if assigned > 24:
+            raise HTTPException(409, "Preview subtitles are available for cuts of up to 24 assigned clips")
+    content = render_srt(screenplay, timeline)
+    if not content:
+        raise HTTPException(409, "No saved dialogue on this timeline")
+    return Response(content, media_type="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="obitrend-{project_id}-{timeline}.srt"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })

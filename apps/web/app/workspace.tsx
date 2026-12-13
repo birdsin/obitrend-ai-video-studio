@@ -123,6 +123,7 @@ export function Workspace() {
 function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolean) => void}) {
   const prefix = "/projects/" + project.id;
   const [scenes, setScenes] = useState<Scene[]>(project.screenplay?.scenes ?? [scene()]);
+  const [hasSavedScreenplay, setHasSavedScreenplay] = useState(Boolean(project.screenplay));
   const [language, setLanguage] = useState(project.screenplay?.language ?? (project.studio === "african_cinema" ? "Nigerian English and Pidgin" : "English"));
   const [refs, setRefs] = useState<Reference[]>([]);
   const [completedClips, setCompletedClips] = useState<CompletedClip[]>([]);
@@ -210,6 +211,7 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
           throw new Error("Give every scene a title and every shot an action.");
         await api(prefix + "/screenplay", json("PUT", {project_id: project.id, title: project.title,
           language, aspect_ratio: project.aspect_ratio, target_duration_seconds: project.target_duration_seconds, scenes}));
+        setHasSavedScreenplay(true);
         setDirty(false); setNotice("Screenplay saved. Reopening this project restores the shot order and references.");
       });
     }}>
@@ -255,6 +257,29 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
         <button>Save screenplay</button>
       </div></fieldset>
     </form>
+    <section aria-label="Subtitle downloads">
+      <h3>Subtitles</h3>
+      <p className="fineprint">Download the dialogue from the last saved screenplay without translation.
+        Screenplay timing uses planned shot lengths. Preview timing follows the saved shot order at five seconds per assigned clip.
+        Neither option syncs to recorded speech.</p>
+      <div className="controls">
+        {(["screenplay", "preview"] as const).map(timeline => (
+          <button type="button" className="secondary" key={timeline} disabled={busy || !hasSavedScreenplay}
+            onClick={() => void action(async () => {
+              const blob = await api(prefix + "/subtitles.srt?timeline=" + timeline, {}, true);
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "obitrend-" + timeline + ".srt";
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+              setNotice("Subtitle download started.");
+            })}>
+            {timeline === "screenplay" ? "Download screenplay SRT" : "Download saved preview SRT"}
+          </button>
+        ))}
+      </div>
+    </section>
     <p ref={status} className="notice" tabIndex={-1} role="status">{notice}</p>
     <p className="fineprint">Preview clips are five seconds each. Assigning one does not change the planned shot length. Save the screenplay to keep the selections.</p>
     <p className="fineprint">Locked references are saved with the shot plan. Visual consistency still depends on the rendering model.</p>
