@@ -1,0 +1,49 @@
+import os
+from uuid import UUID, uuid4
+from fastapi import APIRouter, Depends, HTTPException
+from app.auth import current_owner
+from app.project_store import connect
+
+router = APIRouter(prefix="/projects", tags=["generation jobs"])
+
+@router.post("/{project_id}/jobs", status_code=202)
+def enqueue(project_id: UUID, owner: UUID = Depends(current_owner)):
+    if os.getenv("GENERATION_QUEUE_ENABLED") != "true":
+        raise HTTPException(503, "Generation workers are not configured")
+    with connect() as conn:
+        project = conn.execute("SELECT id FROM projects WHERE id=%s AND owner_id=%s FOR UPDATE", (project_id, owner)).fetchone()
+        if not project:
+            raise HTTPException(404, "Project not found")
+        script = conn.execute("SELECT document, revision FROM screenplays WHERE project_id=%s AND owner_id=%s", (project_id, owner)).fetchone()
+        if not script:
+            raise HTTPException(409, "Save a screenplay first")
+        count = sum(len(scene["shots"]) for scene in script["document"]["scenes"])
+        row = conn.execute("""INSERT INTO generation_jobs
+            (id, project_id, owner_id, screenplay_revision, snapshot, total_shots)
+            SELECT %s, project_id, owner_id, revision, document, %s FROM screenplays
+            WHERE project_id=%s AND owner_id=%s
+            ON CONFLICT DO NOTHING RETURNING id, status, total_shots""",
+            (uuid4(), count, project_id, owner)).fetchone()
+        if not row:
+            raise HTTPException(409, "A generation job is already active")
+        return row
+
+@router.get("/{project_id}/jobs/{job_id}")
+def status(project_id: UUID, job_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        row = conn.execute("""SELECT id, status, total_shots, completed_shots, cancel_requested, updated_at
+            FROM generation_jobs WHERE id=%s AND project_id=%s AND owner_id=%s""", (job_id, project_id, owner)).fetchone()
+    if not row:
+        raise HTTPException(404, "Job not found")
+    return row
+
+@router.post("/{project_id}/jobs/{job_id}/cancel")
+def cancel(project_id: UUID, job_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        row = conn.execute("""UPDATE generation_jobs SET cancel_requested=true,
+            status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END, updated_at=now()
+            WHERE id=%s AND project_id=%s AND owner_id=%s AND status IN ('queued','running')
+            RETURNING id, status, cancel_requested""", (job_id, project_id, owner)).fetchone()
+    if not row:
+        raise HTTPException(404, "Active job not found")
+    return row
