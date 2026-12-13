@@ -1,0 +1,17 @@
+{
+  "packageId": "com.obitrend.videostudio",
+  "host": "studio.example.com",
+  "name": "OBITREND AI Video Studio",
+  "launcherName": "OBITREND Studio",
+  "display": "standalone",
+  "themeColor": "#050507",
+  "navigationColor": "#050507",
+  "backgroundColor": "#050507",
+  "startUrl": "/",
+  "iconUrl": "https://studio.example.com/studio-icon.svg",
+  "webManifestUrl": "https://studio.example.com/manifest.webmanifest",
+  "appVersion": "0.1.0",
+  "appVersionCode": 1,
+  "orientation": "default",
+  "enableNotifications": false
+}
