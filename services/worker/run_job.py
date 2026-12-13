@@ -138,6 +138,23 @@ def run(job):
         raise RuntimeError("Job cancelled or lease lost")
     assemble([root / f"{i+1:04d}.mp4" for i in range(len(shots))],
              [s["duration_seconds"] for s in shots], job["snapshot"]["aspect_ratio"], root / "final.mp4")
+    if os.getenv("ENABLE_BACKGROUND_MUSIC") == "true":
+        final = root / "final.mp4"
+        mixed = root / "final-mixed.mp4"
+        script = Path(__file__).with_name("final_soundtrack.py")
+        with subprocess.Popen([sys.executable,str(script),str(final),os.environ["BACKGROUND_MUSIC_FILE"],str(mixed),str(sum(s["duration_seconds"] for s in shots))]) as proc:
+            try:
+                while proc.poll() is None:
+                    time.sleep(5)
+                    if not heartbeat(jid, attempt):
+                        raise RuntimeError("Job cancelled or lease lost")
+                if proc.returncode or not mixed.is_file():
+                    raise RuntimeError("Soundtrack mixing failed")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        mixed.replace(final)
     with connect() as conn:
         row = conn.execute("""UPDATE generation_jobs SET status='succeeded', lease_until=NULL, updated_at=now()
             WHERE id=%s AND attempts=%s AND status='running' AND NOT cancel_requested AND lease_until>now()
