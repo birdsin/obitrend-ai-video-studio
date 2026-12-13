@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 type Usage={submitted_jobs:number;completed_jobs:number;failed_jobs:number;cancelled_jobs:number;active_jobs:number;requested_shots:number;recorded_completed_shots:number;render_elapsed_ms:number;render_attempts:number;estimated_compute_cost_ngn:string|null};
-const fields:[keyof Usage,string][]=[["submitted_jobs","Submitted generations"],["completed_jobs","Completed movies"],["failed_jobs","Failed generations"],["cancelled_jobs","Cancelled generations"],["active_jobs","Active generations"],["requested_shots","Requested shots"],["recorded_completed_shots","Recorded completed shots"],["render_attempts","Rendering attempts"]];
+const fields:[Exclude<keyof Usage,"estimated_compute_cost_ngn">,string][]=[["submitted_jobs","Submitted generations"],["completed_jobs","Completed movies"],["failed_jobs","Failed generations"],["cancelled_jobs","Cancelled generations"],["active_jobs","Active generations"],["requested_shots","Requested shots"],["recorded_completed_shots","Recorded completed shots"],["render_attempts","Rendering attempts"]];
 export default function UsagePanel({projectId,accessToken}:{projectId:string;accessToken:string}){
  const [usage,setUsage]=useState<Usage|null>(null);
  const [error,setError]=useState("");
