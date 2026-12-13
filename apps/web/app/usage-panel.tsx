@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
-type Usage={submitted_jobs:number;completed_jobs:number;failed_jobs:number;cancelled_jobs:number;active_jobs:number;requested_shots:number;recorded_completed_shots:number};
-const fields:[keyof Usage,string][]=[["submitted_jobs","Submitted generations"],["completed_jobs","Completed movies"],["failed_jobs","Failed generations"],["cancelled_jobs","Cancelled generations"],["active_jobs","Active generations"],["requested_shots","Requested shots"],["recorded_completed_shots","Recorded completed shots"]];
+type Usage={submitted_jobs:number;completed_jobs:number;failed_jobs:number;cancelled_jobs:number;active_jobs:number;requested_shots:number;recorded_completed_shots:number;render_elapsed_ms:number;render_attempts:number};
+const fields:[keyof Usage,string][]=[["submitted_jobs","Submitted generations"],["completed_jobs","Completed movies"],["failed_jobs","Failed generations"],["cancelled_jobs","Cancelled generations"],["active_jobs","Active generations"],["requested_shots","Requested shots"],["recorded_completed_shots","Recorded completed shots"],["render_attempts","Rendering attempts"]];
 export default function UsagePanel({projectId,accessToken}:{projectId:string;accessToken:string}){
  const [usage,setUsage]=useState<Usage|null>(null);
  const [error,setError]=useState("");
@@ -19,5 +19,6 @@ export default function UsagePanel({projectId,accessToken}:{projectId:string;acc
  <button onClick={()=>setRefresh(v=>v+1)}>Refresh usage</button>
  <p role="status">{error||(!usage?"Loading usage…":"")}</p>
  {usage&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:12}}>{fields.map(([key,label])=><div key={key} style={{border:"1px solid #66552f",borderRadius:12,padding:12}}><div>{label}</div><strong style={{fontSize:24}}>{usage[key].toLocaleString()}</strong></div>)}</div>}
- <p>Recorded progress only. This is not a bill or a measurement of GPU consumption.</p></section>;
+ {usage&&<p>Recorded rendering time: {(Number(usage.render_elapsed_ms)/3600000).toFixed(3)} hours</p>}
+ <p>Elapsed renderer time includes model loading and retries. This is not a bill or a measurement of GPU utilization.</p></section>;
 }
