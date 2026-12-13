@@ -1,6 +1,8 @@
 """Standalone GPU renderer; uses locally provisioned Diffusers model weights."""
 import argparse
 import os
+import time
+import json
 from pathlib import Path
 
 def main():
@@ -33,7 +35,10 @@ def render(args):
     if not model.is_dir():
         raise RuntimeError("Local model weights required")
     cls = WanImageToVideoPipeline if args.image else WanPipeline
+    started = time.monotonic()
+    torch.cuda.reset_peak_memory_stats()
     key = (str(model.resolve()), bool(args.image))
+    cache_hit = _cached_key == key and _cached_pipe is not None
     if _cached_key != key or _cached_pipe is None:
         import gc
         _cached_pipe = None
@@ -49,6 +54,7 @@ def render(args):
         _cached_pipe = pipe
         _cached_key = key
     pipe = _cached_pipe
+    loaded = time.monotonic()
     kwargs = dict(prompt=args.prompt, height=480, width=832, num_frames=4 * ((args.seconds * 16 + 3) // 4) + 1,
                   num_inference_steps=steps, generator=torch.Generator(device="cuda").manual_seed(args.seed))
     if args.image:
@@ -58,6 +64,14 @@ def render(args):
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     export_to_video(frames, str(output), fps=16)
+    torch.cuda.synchronize()
+    print(json.dumps({"event": "render_metrics", "cache_hit": cache_hit,
+        "model_setup_seconds": round(loaded-started, 3),
+        "total_seconds": round(time.monotonic()-started, 3),
+        "peak_allocated_bytes": torch.cuda.max_memory_allocated(),
+        "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
+        "shot_seconds": args.seconds, "inference_steps": steps,
+        "output_bytes": output.stat().st_size}), flush=True)
 
 if __name__ == "__main__":
     main()
