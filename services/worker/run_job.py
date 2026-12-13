@@ -115,23 +115,34 @@ def run_inner(job, persistent):
             output.unlink(missing_ok=True)
             if not heartbeat(jid, attempt):
                 raise RuntimeError("Job cancelled or lease lost")
-            if persistent is not None:
-                if persistent.submit(cmd, lambda: heartbeat(jid, attempt)) and output.is_file() and output.stat().st_size > 0:
-                    break
-            else:
-                with subprocess.Popen(cmd, start_new_session=True) as proc:
-                    try:
-                        while proc.poll() is None:
-                            time.sleep(5)
-                            if not heartbeat(jid, attempt):
-                                raise RuntimeError("Job cancelled or lease lost")
-                        if proc.returncode == 0 and output.is_file() and output.stat().st_size > 0:
-                            break
-                    finally:
-                        if proc.poll() is None:
-                            import signal
-                            os.killpg(proc.pid, signal.SIGKILL)
-                            proc.wait()
+            started = time.monotonic()
+            succeeded = False
+            try:
+                if persistent is not None:
+                    if persistent.submit(cmd, lambda: heartbeat(jid, attempt)) and output.is_file() and output.stat().st_size > 0:
+                        succeeded = True
+                else:
+                    with subprocess.Popen(cmd, start_new_session=True) as proc:
+                        try:
+                            while proc.poll() is None:
+                                time.sleep(5)
+                                if not heartbeat(jid, attempt):
+                                    raise RuntimeError("Job cancelled or lease lost")
+                            if proc.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+                                succeeded = True
+                        finally:
+                            if proc.poll() is None:
+                                import signal
+                                os.killpg(proc.pid, signal.SIGKILL)
+                                proc.wait()
+            finally:
+                with connect() as conn:
+                    conn.execute("""INSERT INTO render_usage
+                        (job_id, job_attempt, shot_number, render_attempt, elapsed_ms, succeeded)
+                        VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (jid, attempt, index+1, retry+1, int((time.monotonic()-started)*1000), succeeded))
+            if succeeded:
+                break
             if retry == 2:
                 output.unlink(missing_ok=True)
                 raise RuntimeError("Renderer failed after three attempts")
