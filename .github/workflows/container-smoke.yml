@@ -1,0 +1,34 @@
+name: Production container smoke tests
+on:
+  push:
+    branches: [main]
+    paths: ['apps/web/**', 'services/api/**', '.github/workflows/container-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build production images
+        run: |
+          docker build -t studio-api-test services/api
+          docker build -t studio-web-test apps/web
+      - name: Start isolated containers
+        run: |
+          docker run -d --name studio-api -p 127.0.0.1:8000:8000 studio-api-test
+          docker run -d --name studio-web -p 127.0.0.1:3000:3000 studio-web-test
+      - name: Verify web and API responses
+        run: |
+          curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/openapi.json -o /tmp/openapi.json
+          curl --fail --retry 15 --retry-all-errors --retry-delay 2 http://127.0.0.1:3000/manifest.webmanifest -o /tmp/manifest.json
+          curl --fail http://127.0.0.1:3000/android-icon.png -o /tmp/icon.png
+          python3 -c 'import json,struct; assert json.load(open("/tmp/manifest.json"))["name"]=="OBITREND AI Video Studio"; b=open("/tmp/icon.png","rb").read(24); assert b[:8]==bytes.fromhex("89504e470d0a1a0a") and struct.unpack(">II",b[16:24])==(512,512)'
+      - name: Container diagnostics
+        if: always()
+        run: |
+          docker logs studio-api || true
+          docker logs studio-web || true
+          docker rm -f studio-api studio-web || true
