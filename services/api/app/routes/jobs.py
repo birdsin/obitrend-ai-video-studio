@@ -70,3 +70,38 @@ def history(project_id: UUID, owner: UUID = Depends(current_owner)):
         return conn.execute("""SELECT id, status, total_shots, completed_shots, cancel_requested, updated_at
             FROM generation_jobs WHERE project_id=%s AND owner_id=%s
             ORDER BY updated_at DESC, id DESC LIMIT 50""", (project_id, owner)).fetchall()
+
+import hashlib
+import hmac
+import time
+from fastapi import Query
+
+def playback_signature(job_id, project_id, expires):
+    secret = os.getenv("PLAYBACK_SIGNING_SECRET", "")
+    if len(secret) < 32:
+        raise HTTPException(503, "Playback signing not configured")
+    return hmac.new(secret.encode(), f"{project_id}:{job_id}:{expires}".encode(), hashlib.sha256).hexdigest()
+
+@router.post("/{project_id}/jobs/{job_id}/playback")
+def playback_ticket(project_id: UUID, job_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        row = conn.execute("SELECT id FROM generation_jobs WHERE id=%s AND project_id=%s AND owner_id=%s AND status='succeeded'", (job_id, project_id, owner)).fetchone()
+    if not row:
+        raise HTTPException(404, "Completed movie not found")
+    expires = int(time.time()) + 900
+    return {"expires": expires, "signature": playback_signature(job_id, project_id, expires)}
+
+@router.get("/{project_id}/jobs/{job_id}/stream")
+def stream_movie(project_id: UUID, job_id: UUID, expires: int, signature: str = Query(max_length=64), download: bool = False):
+    now = int(time.time())
+    if expires < now or expires > now + 900 or not hmac.compare_digest(signature, playback_signature(job_id, project_id, expires)):
+        raise HTTPException(403, "Playback ticket invalid or expired")
+    with connect() as conn:
+        row = conn.execute("SELECT attempts FROM generation_jobs WHERE id=%s AND project_id=%s AND status='succeeded'", (job_id, project_id)).fetchone()
+    root = os.getenv("PRIVATE_RENDER_ROOT")
+    if not row or not root:
+        raise HTTPException(404, "Movie unavailable")
+    path = Path(root) / str(job_id) / str(row["attempts"]) / "final.mp4"
+    if not path.is_file():
+        raise HTTPException(404, "Movie unavailable")
+    return FileResponse(path, media_type="video/mp4", filename="obitrend-movie.mp4", content_disposition_type="attachment" if download else "inline", headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"})
