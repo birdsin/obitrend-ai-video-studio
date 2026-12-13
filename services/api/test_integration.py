@@ -21,6 +21,9 @@ class IntegrationTests(unittest.TestCase):
         app.dependency_overrides.clear()
         if os.environ.get("DATABASE_URL", "").endswith("/studio_test"):
             with connect() as conn:
+                conn.execute("DELETE FROM studio_generation_debits WHERE job_id IN (SELECT id FROM generation_jobs WHERE owner_id=%s)", (self.owner,))
+                conn.execute("DELETE FROM studio_generation_grants WHERE payment_id IN (SELECT id FROM studio_payment_records WHERE owner_id=%s)", (self.owner,))
+                conn.execute("DELETE FROM studio_payment_records WHERE owner_id=%s", (self.owner,))
                 conn.execute("DELETE FROM projects WHERE owner_id=%s", (self.owner,))
 
     def test_project_ownership_and_queue_gate(self):
@@ -84,3 +87,36 @@ class IntegrationTests(unittest.TestCase):
             app.dependency_overrides[current_owner] = lambda: self.other
             self.assertEqual(self.client.get(jurl+"/download").status_code,404)
             self.assertEqual(self.client.post(jurl+"/playback").status_code,404)
+
+    def test_wallet_reservation_and_recovery(self):
+        from app.payment_verification import verify_pending_payment
+        payment = uuid4()
+        with connect() as conn:
+            conn.execute("""INSERT INTO studio_payment_records
+                (id,owner_id,provider,provider_reference,amount_kobo,approved_seconds,status,verified_at)
+                VALUES (%s,%s,'paystack',%s,10000,10,'verified',now())""",(payment,self.owner,str(payment)))
+        with patch.dict(os.environ, {"STUDIO_PAYMENT_VERIFICATION_ENABLED":"true","STUDIO_PAYSTACK_SECRET_KEY":"test-only","STUDIO_ENFORCE_GENERATION_CREDITS":"true","GENERATION_QUEUE_ENABLED":"true"}):
+            verify_pending_payment(self.owner,payment)
+            verify_pending_payment(self.owner,payment)
+            wallet = "/api/payments/wallet"
+            self.assertEqual(self.client.get(wallet).json()["available_seconds"],10)
+            app.dependency_overrides[current_owner] = lambda: self.other
+            self.assertEqual(self.client.get(wallet).json()["available_seconds"],0)
+            self.assertEqual(self.client.get("/api/payments/history").json(),[])
+            app.dependency_overrides[current_owner] = lambda: self.owner
+            project = self.client.post("/api/projects",json={"title":"Wallet test","target_duration_seconds":5}).json()["id"]
+            url = "/api/projects/"+project
+            payload={"expected_revision":0,"screenplay":{"project_id":project,"title":"Wallet test","target_duration_seconds":5,"scenes":[{"title":"Opening","shots":[{"duration_seconds":5,"action":"Quiet street"}]}]}}
+            self.assertEqual(self.client.put(url+"/screenplay",json=payload).status_code,200)
+            job=self.client.post(url+"/jobs")
+            self.assertEqual(job.status_code,202,job.text)
+            self.assertEqual(self.client.get(wallet).json()["reserved_seconds"],5)
+            self.assertEqual(self.client.post(url+"/jobs/"+job.json()["id"]+"/cancel").status_code,200)
+            self.assertEqual(self.client.get(wallet).json()["available_seconds"],10)
+            for _ in range(2):
+                job=self.client.post(url+"/jobs")
+                self.assertEqual(job.status_code,202,job.text)
+                with connect() as conn:
+                    conn.execute("UPDATE generation_jobs SET status='succeeded' WHERE id=%s",(job.json()["id"],))
+            self.assertEqual(self.client.get(wallet).json()["consumed_seconds"],10)
+            self.assertEqual(self.client.post(url+"/jobs").status_code,402)
