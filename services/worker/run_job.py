@@ -2,19 +2,29 @@ import os
 import sys
 import time
 import subprocess
+import shutil
 from pathlib import Path
 from app.worker_queue import claim, heartbeat, finish_failed
 from app.project_store import connect
 from assemble import assemble
 
+def check_disk(root):
+    minimum = int(os.getenv("MIN_RENDER_FREE_BYTES", str(5 * 1024**3)))
+    if minimum < 0:
+        raise ValueError("Invalid minimum render free space")
+    if shutil.disk_usage(root).free < minimum:
+        raise RuntimeError("Insufficient render storage")
+
 def run(job):
     jid, attempt = job["id"], job["attempts"]
     root = Path(os.environ["PRIVATE_RENDER_ROOT"]).resolve() / str(jid) / str(attempt)
     root.mkdir(parents=True, exist_ok=True)
+    check_disk(root)
     renderer = Path(__file__).with_name("render.py")
     shots = [s for scene in job["snapshot"]["scenes"] for s in scene["shots"]]
     restored_prefix = 0
     for index, shot in enumerate(shots):
+        check_disk(root)
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
@@ -114,6 +124,7 @@ def run(job):
                         os.killpg(proc.pid, signal.SIGKILL)
                         proc.wait()
             if retry == 2:
+                output.unlink(missing_ok=True)
                 raise RuntimeError("Renderer failed after three attempts")
             time.sleep(5)
         if shot["dialogue"]:
@@ -189,6 +200,7 @@ def run(job):
         temporary.replace(checkpoint)
     if not heartbeat(jid, attempt):
         raise RuntimeError("Job cancelled or lease lost")
+    check_disk(root)
     # Keep the queue lease alive during potentially lengthy movie assembly.
     import json
     assembly_script = "import json,sys; from pathlib import Path; from assemble import assemble; d=json.loads(sys.stdin.read()); assemble(list(map(Path,d['clips'])),d['durations'],d['ratio'],Path(d['output']))"
