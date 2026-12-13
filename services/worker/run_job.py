@@ -17,11 +17,26 @@ def run(job):
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
-        if shot["reference_ids"] or shot["duration_seconds"] > max_seconds or shot["dialogue"]:
+        if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or shot["dialogue"]:
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
         output = root / f"{index+1:04d}.mp4"
         prompt = shot["action"] + "\nCamera: " + shot["camera"]
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
+        if shot["reference_ids"]:
+            if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
+                raise RuntimeError("Image rendering not enabled")
+            from uuid import UUID
+            asset = UUID(str(shot["reference_ids"][0]))
+            with connect() as conn:
+                ref = conn.execute("""SELECT m.id FROM media_assets m JOIN project_references r
+                    ON r.asset_id=m.id AND r.project_id=m.project_id AND r.owner_id=m.owner_id
+                    WHERE m.id=%s AND m.project_id=%s AND m.owner_id=%s""",
+                    (asset, job["project_id"], job["owner_id"])).fetchone()
+            image = Path(os.environ["PRIVATE_MEDIA_ROOT"]) / str(asset)
+            if not ref or not image.is_file():
+                raise RuntimeError("Approved reference unavailable")
+            cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
+            cmd.extend(["--image", str(image)])
         with subprocess.Popen(cmd) as proc:
             try:
                 while proc.poll() is None:
