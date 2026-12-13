@@ -26,3 +26,6 @@ app.include_router(references_router, prefix="/api")
 
 from app.routes.screenplays import router as screenplays_router
 app.include_router(screenplays_router, prefix="/api")
+
+from app.routes.jobs import router as jobs_router
+app.include_router(jobs_router, prefix="/api")
