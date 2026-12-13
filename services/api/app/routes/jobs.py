@@ -42,6 +42,22 @@ def enqueue(project_id: UUID, owner: UUID = Depends(current_owner)):
             (uuid4(), count, project_id, owner)).fetchone()
         if not row:
             raise HTTPException(409, "A generation job is already active")
+        if os.getenv("STUDIO_ENFORCE_GENERATION_CREDITS") == "true":
+            required = sum(shot["duration_seconds"] for scene in script["document"]["scenes"] for shot in scene["shots"])
+            grants = conn.execute("""SELECT g.payment_id,g.remaining_seconds
+                FROM studio_generation_grants g JOIN studio_payment_records p ON p.id=g.payment_id
+                WHERE p.owner_id=%s AND p.status='verified' AND g.remaining_seconds>0
+                ORDER BY g.created_at,g.payment_id FOR UPDATE OF p,g""", (owner,)).fetchall()
+            if sum(g["remaining_seconds"] for g in grants) < required:
+                raise HTTPException(402, "Insufficient generation seconds")
+            for grant in grants:
+                if required == 0:
+                    break
+                debit = min(required, grant["remaining_seconds"])
+                conn.execute("UPDATE studio_generation_grants SET remaining_seconds=remaining_seconds-%s WHERE payment_id=%s", (debit,grant["payment_id"]))
+                conn.execute("""INSERT INTO studio_generation_debits (job_id,payment_id,reserved_seconds)
+                    VALUES (%s,%s,%s)""", (row["id"],grant["payment_id"],debit))
+                required -= debit
         return row
 
 @router.get("/{project_id}/jobs/{job_id}")
