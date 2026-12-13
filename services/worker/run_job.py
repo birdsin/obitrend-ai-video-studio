@@ -16,6 +16,11 @@ def check_disk(root):
         raise RuntimeError("Insufficient render storage")
 
 def run(job):
+    from persistent_client import PersistentRenderer
+    with PersistentRenderer() as client:
+        return run_inner(job, client if os.getenv('ENABLE_PERSISTENT_RENDERER') == 'true' else None)
+
+def run_inner(job, persistent):
     jid, attempt = job["id"], job["attempts"]
     root = Path(os.environ["PRIVATE_RENDER_ROOT"]).resolve() / str(jid) / str(attempt)
     root.mkdir(parents=True, exist_ok=True)
@@ -110,19 +115,23 @@ def run(job):
             output.unlink(missing_ok=True)
             if not heartbeat(jid, attempt):
                 raise RuntimeError("Job cancelled or lease lost")
-            with subprocess.Popen(cmd, start_new_session=True) as proc:
-                try:
-                    while proc.poll() is None:
-                        time.sleep(5)
-                        if not heartbeat(jid, attempt):
-                            raise RuntimeError("Job cancelled or lease lost")
-                    if proc.returncode == 0 and output.is_file() and output.stat().st_size > 0:
-                        break
-                finally:
-                    if proc.poll() is None:
-                        import signal
-                        os.killpg(proc.pid, signal.SIGKILL)
-                        proc.wait()
+            if persistent is not None:
+                if persistent.submit(cmd, lambda: heartbeat(jid, attempt)) and output.is_file() and output.stat().st_size > 0:
+                    break
+            else:
+                with subprocess.Popen(cmd, start_new_session=True) as proc:
+                    try:
+                        while proc.poll() is None:
+                            time.sleep(5)
+                            if not heartbeat(jid, attempt):
+                                raise RuntimeError("Job cancelled or lease lost")
+                        if proc.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+                            break
+                    finally:
+                        if proc.poll() is None:
+                            import signal
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            proc.wait()
             if retry == 2:
                 output.unlink(missing_ok=True)
                 raise RuntimeError("Renderer failed after three attempts")
