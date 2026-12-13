@@ -134,6 +134,8 @@ def project_usage(project_id: UUID, owner: UUID = Depends(current_owner)):
             count(*) FILTER (WHERE status='cancelled') AS cancelled_jobs,
             count(*) FILTER (WHERE status IN ('queued','running')) AS active_jobs,
             coalesce(sum(total_shots),0) AS requested_shots,
-            coalesce(sum(completed_shots),0) AS recorded_completed_shots
+            coalesce(sum(completed_shots),0) AS recorded_completed_shots,
+            (SELECT coalesce(sum(u.elapsed_ms),0) FROM render_usage u JOIN generation_jobs j ON j.id=u.job_id WHERE j.project_id=%s AND j.owner_id=%s) AS render_elapsed_ms,
+            (SELECT count(*) FROM render_usage u JOIN generation_jobs j ON j.id=u.job_id WHERE j.project_id=%s AND j.owner_id=%s) AS render_attempts
             FROM generation_jobs WHERE project_id=%s AND owner_id=%s""",
-            (project_id, owner)).fetchone()
+            (project_id, owner, project_id, owner, project_id, owner)).fetchone()
