@@ -27,3 +27,5 @@ summary{cursor:pointer;margin-bottom:10px;color:var(--gold)}
 .referenceList{padding:0;display:flex;flex-wrap:wrap;gap:8px;list-style:none}.referencePreview{display:block;max-width:100%;max-height:320px;object-fit:contain}
 .refChecks{display:flex;flex-wrap:wrap;gap:9px;margin-bottom:10px}.refChecks>label{display:flex;align-items:center}
 .headerActions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+
+fieldset.shotCard{min-width:0}.sceneCard audio{max-width:100%}

@@ -15,10 +15,20 @@ MAX_EXPORT = 192 * 1024 * 1024
 
 
 def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
-             soundtrack_id: UUID | None = None, start_ms: int = 0, volume_percent: int = 100):
+             soundtrack_id: UUID | None = None, start_ms: int = 0, volume_percent: int = 100,
+             audio_layers: list[dict] | None = None):
     duration = 5 * len(clips)
     if not 0 <= start_ms < duration * 1000 or not 0 <= volume_percent <= 100:
         raise ValueError("Invalid soundtrack timing or volume")
+    layers = audio_layers or ([{"soundtrack_id":str(soundtrack_id), "start_ms":start_ms,
+                                "volume_percent":volume_percent}] if soundtrack_id else [])
+    if (len(layers) > 4 or any(type(layer["start_ms"]) is not int
+                            or not 0 <= layer["start_ms"] < duration * 1000
+                            or type(layer["volume_percent"]) is not int
+                            or not 0 <= layer["volume_percent"] <= 100 for layer in layers)):
+        raise ValueError("Invalid audio layers")
+    if soundtrack_id and audio_layers:
+        raise ValueError("Conflicting soundtrack options")
     exports = root / "exports"
     exports.mkdir(mode=0o700, exist_ok=True)
     output = exports / f"{export_id}.mp4"
@@ -40,14 +50,28 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         final = temp / "cut.mp4"
         cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "concat", "-safe", "1",
                "-protocol_whitelist", "file,pipe", "-i", str(manifest)]
-        if soundtrack_id:
-            audio = root / "soundtracks" / f"{soundtrack_id}.wav"
+        for layer in layers:
+            track_id = UUID(str(layer["soundtrack_id"]))
+            audio = root / "soundtracks" / f"{track_id}.wav"
             cmd += ["-protocol_whitelist", "file,pipe", "-f", "wav", "-i", str(audio)]
         cmd += ["-map", "0:v:0", "-c:v", "copy"]
-        if soundtrack_id:
+        if len(layers) == 1:
+            layer = layers[0]
             cmd += ["-map", "1:a:0", "-af",
-                    f"aresample=48000,volume={volume_percent / 100:.2f},adelay={start_ms}:all=1,apad",
-                    "-c:a", "aac", "-b:a", "160k", "-t", str(duration)]
+                    f"aresample=48000,volume={layer['volume_percent'] / 100:.2f},adelay={layer['start_ms']}:all=1,apad"]
+        elif layers:
+            chains = []
+            for index, layer in enumerate(layers, start=1):
+                gain = layer["volume_percent"] / 100
+                delay = layer["start_ms"]
+                chains.append(f"[{index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+                              f"volume={gain:.2f},adelay={delay}:all=1[l{index}]")
+            inputs = "".join(f"[l{i}]" for i in range(1, len(layers) + 1))
+            chains.append(f"{inputs}amix=inputs={len(layers)}:duration=longest:normalize=0:dropout_transition=0,"
+                          "alimiter=limit=0.95:level=0:latency=1,apad[audio]")
+            cmd += ["-filter_complex", ";".join(chains), "-map", "[audio]"]
+        if layers:
+            cmd += ["-c:a", "aac", "-b:a", "160k", "-t", str(duration)]
         cmd += ["-movflags", "+faststart", "-fs", str(MAX_EXPORT), str(final)]
         subprocess.run(cmd, check=True, timeout=300, stdout=subprocess.DEVNULL)
 
@@ -64,7 +88,7 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         if (abs(seconds-duration) > .1 or len(video) != 1 or video[0]["codec_name"] != "h264"
                 or (video[0]["width"], video[0]["height"]) != expected or final.stat().st_size > MAX_EXPORT):
             raise ValueError("Output duration or format did not match the requested cut")
-        if soundtrack_id:
+        if layers:
             if len(audio) != 1 or audio[0]["codec_name"] != "aac" or abs(float(audio[0]["duration"])-duration) > .1:
                 raise ValueError("Output did not contain a full-length AAC track")
         elif audio:
@@ -91,7 +115,7 @@ def main():
             continue
         try:
             result = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
-                              job["soundtrack_id"], job["audio_start_ms"], job["audio_volume_percent"])
+                              job["soundtrack_id"], job["audio_start_ms"], job["audio_volume_percent"], job["audio_layers"])
         except Exception as exc:
             LOG.error("Export %s did not complete (%s)", job["id"], type(exc).__name__)
             try:

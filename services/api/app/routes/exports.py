@@ -1,10 +1,11 @@
 import os
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import export_store
 from app.auth import current_owner
@@ -14,12 +15,22 @@ from app.render_store import RenderError
 router = APIRouter(prefix="/exports", tags=["exports"])
 
 
+class AudioLayer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    soundtrack_id: UUID
+    kind: Literal["music", "dialogue", "effect"] = "music"
+    start_ms: int = Field(ge=0, lt=120000, strict=True)
+    volume_percent: int = Field(ge=0, le=100, strict=True)
+
+
 class ExportRequest(BaseModel):
     project_id: UUID
     clip_ids: list[UUID] = Field(min_length=1, max_length=24)
     soundtrack_id: UUID | None = None
     audio_start_ms: int = Field(default=0, ge=0, lt=120000, strict=True)
     audio_volume_percent: int = Field(default=100, ge=0, le=100, strict=True)
+    audio_layers: list[AudioLayer] = Field(default_factory=list, max_length=4)
 
 
 @router.post("", status_code=202)
@@ -28,7 +39,8 @@ def start_export(payload: ExportRequest, owner: UUID = Depends(current_owner)):
         raise HTTPException(503, "The CPU export worker is not enabled")
     try:
         return export_store.enqueue(owner, payload.project_id, payload.clip_ids,
-                                    payload.soundtrack_id, payload.audio_start_ms, payload.audio_volume_percent)
+                                    payload.soundtrack_id, payload.audio_start_ms, payload.audio_volume_percent,
+                                    [layer.model_dump(mode="json") for layer in payload.audio_layers])
     except RenderError as exc:
         raise HTTPException(exc.code, str(exc)) from exc
 

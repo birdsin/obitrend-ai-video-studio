@@ -26,12 +26,12 @@ from app.soundtrack_store import canonical_wav
 from app.render_store import RenderError
 
 
-def waveform_bytes(seconds=1, sampwidth=2):
+def waveform_bytes(seconds=1, sampwidth=2, frequency=440):
     buf = io.BytesIO()
     rate = 16000
     with wave.open(buf, "wb") as stream:
         stream.setparams((1, sampwidth, rate, 0, "NONE", "not compressed"))
-        samples = [int(14000 * math.sin(2 * math.pi * 440 * n / rate)) for n in range(int(seconds * rate))]
+        samples = [int(14000 * math.sin(2 * math.pi * frequency * n / rate)) for n in range(int(seconds * rate))]
         data = struct.pack("<" + "h"*len(samples), *samples) if sampwidth == 2 else bytes([128])*len(samples)
         stream.writeframes(data)
     return buf.getvalue()
@@ -316,6 +316,25 @@ class PostgresWorkspace(unittest.TestCase):
             diff = self.client.post("/api/exports", headers=self.owner, json={**payload,"audio_volume_percent":80})
             self.assertEqual(res.json()["id"], same.json()["id"])
             self.assertNotEqual(res.json()["id"], diff.json()["id"])
+        layered = {"project_id":pid,"clip_ids":[str(clip)],"audio_layers":[
+            {"soundtrack_id":tid,"kind":"music","start_ms":500,"volume_percent":30},
+            {"soundtrack_id":tid,"kind":"effect","start_ms":1200,"volume_percent":70},
+        ]}
+        with patch.dict(os.environ, {"ENABLE_CPU_EXPORT":"true"}):
+            copy = self.client.post("/api/exports", headers=self.owner, json=layered)
+            self.assertEqual(copy.status_code, 202, copy.text)
+            self.assertEqual(copy.json()["audio_layers"], layered["audio_layers"])
+            self.assertEqual(self.client.post("/api/exports",headers=self.owner,json=layered).json()["id"],copy.json()["id"])
+            layers = [dict(item) for item in layered["audio_layers"]]
+            layers[-1]["soundtrack_id"] = foreign.json()["id"]
+            self.assertEqual(self.client.post("/api/exports",headers=self.owner,
+                                             json={**layered,"audio_layers":layers}).status_code,422)
+            self.assertEqual(self.client.post("/api/exports",headers=self.owner,
+                                             json={**layered,"audio_layers":layered["audio_layers"]*3}).status_code,422)
+            self.assertEqual(self.client.post("/api/exports",headers=self.owner,
+                                             json={**layered,"soundtrack_id":tid}).status_code,422)
+        last = self.client.get("/api/exports",headers=self.owner,params={"project_id":pid}).json()[0]
+        self.assertEqual(last["audio_layers"],layered["audio_layers"])
         job = export_store.claim(uuid4())
         self.assertEqual((str(job["soundtrack_id"]), job["audio_start_ms"], job["audio_volume_percent"]),
                          (tid,2500,37))
@@ -406,3 +425,45 @@ class RenderOutput(unittest.TestCase):
             self.assertGreater(rms(half,2.30),4000)
             self.assertLess(rms(half,3.5),10)
             self.assertAlmostEqual(rms(half,2.55)/rms(full,2.55),0.5,delta=0.04)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_two_layers_overlap_at_their_independent_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            render_dir, sound_dir = root / "renders", root / "soundtracks"
+            render_dir.mkdir()
+            sound_dir.mkdir()
+            clip, music, effect = uuid4(), uuid4(), uuid4()
+            (sound_dir / f"{music}.wav").write_bytes(waveform_bytes(seconds=2,frequency=440))
+            (sound_dir / f"{effect}.wav").write_bytes(waveform_bytes(seconds=2,frequency=880))
+            subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-f","lavfi","-i",
+                            "color=c=blue:s=1280x720:r=24:d=5","-an","-threads","2","-c:v",
+                            "libx264","-pix_fmt","yuv420p",str(render_dir / f"{clip}.mp4")],
+                           check=True,timeout=30)
+            mixed = assemble(root,uuid4(),[clip],"16:9",audio_layers=[
+                {"soundtrack_id":str(music),"kind":"music","start_ms":500,"volume_percent":50},
+                {"soundtrack_id":str(effect),"kind":"effect","start_ms":1500,"volume_percent":25},
+            ])
+
+            def amplitudes(time):
+                data = subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-ss",str(time),"-i",str(mixed),
+                                       "-t","0.2","-map","0:a:0","-ac","1","-f","s16le","-"],
+                                      check=True,capture_output=True,timeout=30).stdout
+                a = [x[0] for x in struct.iter_unpack("<h",data)]
+                self.assertTrue(a)
+                def strength(hz):
+                    radians = 2*math.pi*hz/48000
+                    left = sum(v*math.sin(i*radians) for i,v in enumerate(a))
+                    right = sum(v*math.cos(i*radians) for i,v in enumerate(a))
+                    return 2*math.hypot(left,right)/len(a)
+                return [strength(440),strength(880)]
+
+            self.assertLess(max(amplitudes(0.1)),25)
+            music_only = amplitudes(0.85)
+            self.assertGreater(music_only[0],3000)
+            self.assertLess(music_only[1],25)
+            both = amplitudes(1.8)
+            self.assertAlmostEqual(both[1]/both[0],0.5,delta=0.08)
+            effect_only = amplitudes(2.8)
+            self.assertLess(effect_only[0],25)
+            self.assertGreater(effect_only[1],1300)

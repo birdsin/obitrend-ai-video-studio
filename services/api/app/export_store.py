@@ -1,11 +1,13 @@
 """CPU-only final-cut queue. No model or external service is contacted."""
 from uuid import UUID, uuid4
 
+from psycopg.types.json import Jsonb
+
 from app.project_store import connect
 from app.render_store import RenderError
 
 FIELDS = """id, project_id, status, error, aspect_ratio, soundtrack_id,
-            audio_start_ms, audio_volume_percent,
+            audio_start_ms, audio_volume_percent, audio_layers,
             cardinality(clip_ids) * 5 AS duration_seconds, created_at"""
 
 
@@ -17,7 +19,8 @@ def expire(conn):
 
 
 def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUID | None = None,
-            start_ms: int = 0, volume_percent: int = 100):
+            start_ms: int = 0, volume_percent: int = 100, audio_layers: list[dict] | None = None):
+    layers = audio_layers or []
     with connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(7362460152)")
         project = conn.execute(
@@ -36,19 +39,28 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
             raise RenderError(422, "Select a soundtrack before setting its timing or volume")
         if not (0 <= start_ms < len(clips) * 5000) or not 0 <= volume_percent <= 100:
             raise RenderError(422, "Start the soundtrack before the cut ends and use 0–100% volume")
-        if soundtrack_id and not conn.execute(
-            "SELECT id FROM soundtracks WHERE id=%s AND project_id=%s AND owner_id=%s",
-            (soundtrack_id, project_id, owner),
-        ).fetchone():
-            raise RenderError(422, "Choose a soundtrack from this project")
+        if layers and soundtrack_id:
+            raise RenderError(422, "Use a single soundtrack or audio layers, not both")
+        if len(layers) > 4 or any(layer["start_ms"] >= len(clips) * 5000 for layer in layers):
+            raise RenderError(422, "Use up to four audio layers and start each before the cut ends")
+        track_ids = {UUID(layer["soundtrack_id"]) for layer in layers}
+        if soundtrack_id:
+            track_ids.add(soundtrack_id)
+        if track_ids:
+            owned = conn.execute(
+                "SELECT id FROM soundtracks WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s",
+                (list(track_ids), project_id, owner),
+            ).fetchall()
+            if {track["id"] for track in owned} != track_ids:
+                raise RenderError(422, "Choose audio from this project")
         expire(conn)
         existing = conn.execute(
             f"""SELECT {FIELDS} FROM video_exports
                 WHERE owner_id=%s AND project_id=%s AND clip_ids=%s AND status IN ('queued','running')
                   AND soundtrack_id IS NOT DISTINCT FROM %s::uuid
-                  AND audio_start_ms=%s AND audio_volume_percent=%s
+                  AND audio_start_ms=%s AND audio_volume_percent=%s AND audio_layers=%s
                 ORDER BY created_at DESC LIMIT 1""",
-            (owner, project_id, clips, soundtrack_id, start_ms, volume_percent),
+            (owner, project_id, clips, soundtrack_id, start_ms, volume_percent, Jsonb(layers)),
         ).fetchone()
         if existing:
             return existing
@@ -66,9 +78,9 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
             raise RenderError(429, "Daily export limit reached")
         return conn.execute(
             f"""INSERT INTO video_exports
-                (id,project_id,owner_id,clip_ids,aspect_ratio,soundtrack_id,audio_start_ms,audio_volume_percent)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {FIELDS}""",
-            (uuid4(),project_id,owner,clips,project["aspect_ratio"],soundtrack_id,start_ms,volume_percent),
+                (id,project_id,owner_id,clip_ids,aspect_ratio,soundtrack_id,audio_start_ms,audio_volume_percent,audio_layers)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {FIELDS}""",
+            (uuid4(),project_id,owner,clips,project["aspect_ratio"],soundtrack_id,start_ms,volume_percent,Jsonb(layers)),
         ).fetchone()
 
 
