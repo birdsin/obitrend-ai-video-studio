@@ -17,12 +17,33 @@ export default function Home() {
   const [ratio, setRatio] = useState("16:9 Landscape");
   const [notice, setNotice] = useState("");
 
+  const [shots, setShots] = useState<{number:number; start_seconds:number; duration_seconds:number}[]>([]);
+  const [busy, setBusy] = useState(false);
+
   async function createProject() {
     if (!prompt.trim()) {
       setNotice("Describe your story or video idea first.");
       return;
     }
-    setNotice("Project creation API integration is the next implementation step. No generation has been started.");
+    setBusy(true);
+    setShots([]);
+    try {
+      const base = process.env.NEXT_PUBLIC_API_URL || "";
+      const seconds = parseInt(duration, 10) * (duration.includes("minute") ? 60 : 1);
+      const response = await fetch(base + "/api/projects/plan", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({duration_seconds: seconds, shot_seconds: 12})
+      });
+      if (!response.ok) throw new Error("Planning service unavailable");
+      const data = await response.json();
+      setShots(data.shots);
+      setNotice("Timing plan ready. Sign-in and project saving are not connected yet. No video generation started.");
+    } catch {
+      setNotice("Unable to reach the planning service. Check the API configuration.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -47,9 +68,10 @@ export default function Home() {
             <label>Format<select value={ratio} onChange={e => setRatio(e.target.value)}>
               {["16:9 Landscape","9:16 Portrait","1:1 Square","4:5 Portrait"].map(x => <option key={x}>{x}</option>)}
             </select></label>
-            <button onClick={createProject}>Start a project ↗</button>
+            <button disabled={busy} onClick={createProject}>{busy ? "Planning…" : "Plan shots ↗"}</button>
           </div>
           {notice && <p className="notice" role="status">{notice}</p>}
+          {shots.length > 0 && <section aria-label="Shot timing plan"><h3>{shots.length} planned shots · {ratio}</h3><div style={{maxHeight: 320, overflowY: "auto"}}>{shots.map(s => <p key={s.number}>Shot {String(s.number).padStart(3,"0")} · {s.start_seconds}s–{s.start_seconds+s.duration_seconds}s · {s.duration_seconds}s</p>)}</div></section>}
           <p className="fineprint">Duration is a target final length. Long films will be planned and rendered as scenes and shots.</p>
         </div>
       </section>
