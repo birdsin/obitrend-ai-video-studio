@@ -24,6 +24,8 @@ class Screenplay(BaseModel):
 
     @model_validator(mode="after")
     def check_runtime(self):
+        if sum(len(scene.shots) for scene in self.scenes) > 600:
+            raise ValueError("Projects support at most 600 shots")
         if sum(s.duration_seconds for scene in self.scenes for s in scene.shots) != self.target_duration_seconds:
             raise ValueError("Shot durations must match the target runtime")
         return self

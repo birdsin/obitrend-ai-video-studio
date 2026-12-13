@@ -1,0 +1,129 @@
+import io
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import jwt
+import psycopg
+from PIL import Image
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+class PublicRoutes(unittest.TestCase):
+    def test_plan_uses_partial_final_shot(self):
+        response = TestClient(app).post("/api/projects/plan", json={"duration_seconds": 25})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([r["duration_seconds"] for r in response.json()["shots"]], [12, 12, 1])
+
+    def test_private_routes_require_configuration(self):
+        with patch.dict(os.environ, {"AUTH_ISSUER": "", "AUTH_AUDIENCE": "", "AUTH_JWKS_URL": ""}):
+            response = TestClient(app).get("/api/projects")
+        self.assertEqual(response.status_code, 503)
+
+
+@unittest.skipUnless(os.getenv("OBITREND_TEST_DATABASE_URL"), "requires disposable PostgreSQL")
+class PostgresWorkspace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.database = os.environ["OBITREND_TEST_DATABASE_URL"]
+        with psycopg.connect(cls.database, autocommit=True) as conn:
+            for sql in sorted((Path(__file__).resolve().parents[2] / "infra/migrations").glob("*.sql")):
+                conn.execute(sql.read_text())
+        cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        cls.issuer = "https://identity.example.test"
+        cls.audience = "obitrend-test"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = patch.dict(os.environ, {
+            "DATABASE_URL": self.database, "PRIVATE_MEDIA_ROOT": tmp.name,
+            "AUTH_ISSUER": self.issuer, "AUTH_AUDIENCE": self.audience,
+            "AUTH_JWKS_URL": self.issuer + "/keys",
+        })
+        config.start()
+        self.addCleanup(config.stop)
+        jwks = patch("app.auth.jwks_client", return_value=SimpleNamespace(
+            get_signing_key_from_jwt=lambda token: SimpleNamespace(key=self.key.public_key())
+        ))
+        jwks.start()
+        self.addCleanup(jwks.stop)
+        self.owner_id = uuid4()
+        self.other_id = uuid4()
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+        self.owner = self.bearer(self.owner_id)
+        self.other = self.bearer(self.other_id)
+        self.addCleanup(self.delete_test_rows)
+
+    def delete_test_rows(self):
+        with psycopg.connect(self.database) as conn:
+            conn.execute("DELETE FROM projects WHERE owner_id IN (%s,%s)", (self.owner_id, self.other_id))
+
+    def bearer(self, owner, expires=30):
+        token = jwt.encode({"sub": str(owner), "iss": self.issuer, "aud": self.audience,
+                            "exp": int(time.time()) + expires}, self.key, algorithm="RS256")
+        return {"Authorization": "Bearer " + token}
+
+    def project(self, headers=None):
+        res = self.client.post("/api/projects", headers=headers or self.owner, json={
+            "title": "Test film", "prompt": "A quiet morning", "target_duration_seconds": 24,
+        })
+        self.assertEqual(res.status_code, 200, res.text)
+        return "/api/projects/" + res.json()["id"]
+
+    def upload(self, project, data, headers=None):
+        return self.client.post(project + "/media", headers=headers or self.owner, content=data)
+
+    def test_owner_only_saved_screenplay_and_references(self):
+        self.assertEqual(self.client.get("/api/projects").status_code, 401)
+        self.assertEqual(self.client.get("/api/projects", headers=self.bearer(self.owner_id, -1)).status_code, 401)
+        project = self.project()
+        other_project = self.project(self.other)
+        self.assertEqual(self.client.get(project, headers=self.other).status_code, 404)
+        self.assertEqual(len(self.client.get("/api/projects", headers=self.owner).json()), 1)
+        data = io.BytesIO()
+        Image.new("RGB", (8, 8), (60, 80, 90)).save(data, "PNG")
+        self.assertEqual(self.upload(project, data.getvalue()[:8]).status_code, 415)
+        self.assertEqual(self.upload(project, data.getvalue(), self.other).status_code, 404)
+        upload = self.upload(project, data.getvalue())
+        self.assertEqual(upload.status_code, 200, upload.text)
+        asset = upload.json()["id"]
+        ref_input = {"asset_id": asset, "name": "Lobby", "kind": "location"}
+        self.assertEqual(self.client.post(other_project + "/references", headers=self.other, json=ref_input).status_code, 422)
+        ref = self.client.post(project + "/references", headers=self.owner, json=ref_input)
+        self.assertEqual(ref.status_code, 201, ref.text)
+        ref_id = ref.json()["id"]
+        self.assertEqual(self.client.post(project + "/references", headers=self.owner, json=ref_input).status_code, 422)
+        self.assertEqual(self.client.get(project + "/references", headers=self.owner).json()[0]["id"], ref_id)
+        self.assertEqual(self.client.get(project + "/references", headers=self.other).status_code, 404)
+        download = self.client.get(project + "/media/" + asset, headers=self.owner)
+        self.assertEqual(download.content, data.getvalue())
+        self.assertEqual(download.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(self.client.get(project + "/media/" + asset, headers=self.other).status_code, 404)
+
+        shots = [{"action":"Enter the room", "duration_seconds":12, "reference_ids":[ref_id]},
+                 {"action":"Look out the window", "duration_seconds":12}]
+        screenplay = {"project_id": project.rsplit("/",1)[1], "title":"Test film",
+                      "target_duration_seconds":24,
+                      "scenes":[{"title":"Morning", "location_id":ref_id, "shots":shots}]}
+        self.assertEqual(self.client.put(project + "/screenplay", headers=self.other, json=screenplay).status_code, 404)
+        shots[1]["reference_ids"] = [str(uuid4())]
+        self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 422)
+        shots[1]["reference_ids"] = []
+        shots[1]["duration_seconds"] = 11
+        self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 422)
+        shots[1]["duration_seconds"] = 12
+        self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 200)
+        saved = self.client.get(project, headers=self.owner).json()
+        self.assertEqual(saved["prompt"], "A quiet morning")
+        self.assertEqual([s["action"] for s in saved["screenplay"]["scenes"][0]["shots"]],
+                         ["Enter the room", "Look out the window"])
+        self.assertEqual(saved["screenplay"]["scenes"][0]["location_id"], ref_id)

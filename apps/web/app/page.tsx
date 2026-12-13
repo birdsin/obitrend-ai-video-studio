@@ -1,6 +1,4 @@
-"use client";
-
-import { useState } from "react";
+import { Workspace } from "./workspace";
 
 const studios = [
   ["African Cinema", "Build realistic African stories, scenes and films.", "🎬"],
@@ -12,19 +10,6 @@ const studios = [
 ];
 
 export default function Home() {
-  const [prompt, setPrompt] = useState("");
-  const [duration, setDuration] = useState("10 seconds");
-  const [ratio, setRatio] = useState("16:9 Landscape");
-  const [notice, setNotice] = useState("");
-
-  async function createProject() {
-    if (!prompt.trim()) {
-      setNotice("Describe your story or video idea first.");
-      return;
-    }
-    setNotice("Project creation API integration is the next implementation step. No generation has been started.");
-  }
-
   return (
     <main className="shell">
       <header className="topbar">
@@ -36,22 +21,7 @@ export default function Home() {
         <p className="eyebrow">YOUR INDEPENDENT FILMMAKING STUDIO</p>
         <h1>Create worlds.<br /><em>Tell bigger stories.</em></h1>
         <p className="intro">Plan African cinema, animation, football stories and original videos in one production workspace.</p>
-        <div className="composer">
-          <label htmlFor="idea">What do you want to create?</label>
-          <textarea id="idea" value={prompt} onChange={e => setPrompt(e.target.value)}
-            placeholder="Describe your story, characters, location, action and visual style..." />
-          <div className="controls">
-            <label>Duration<select value={duration} onChange={e => setDuration(e.target.value)}>
-              {["5 seconds","10 seconds","15 seconds","20 seconds","30 seconds","40 seconds","50 seconds","60 seconds","1 minute","5 minutes","10 minutes","30 minutes","60 minutes","120 minutes"].map(x => <option key={x}>{x}</option>)}
-            </select></label>
-            <label>Format<select value={ratio} onChange={e => setRatio(e.target.value)}>
-              {["16:9 Landscape","9:16 Portrait","1:1 Square","4:5 Portrait"].map(x => <option key={x}>{x}</option>)}
-            </select></label>
-            <button onClick={createProject}>Start a project ↗</button>
-          </div>
-          {notice && <p className="notice" role="status">{notice}</p>}
-          <p className="fineprint">Duration is a target final length. Long films will be planned and rendered as scenes and shots.</p>
-        </div>
+        <Workspace />
       </section>
 
       <section className="section">

@@ -18,10 +18,23 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
   backend:
     runs-on: ubuntu-latest
+    env:
+      OBITREND_TEST_DATABASE_URL: postgresql://obitrend:test-db@localhost:5432/obitrend_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: obitrend
+          POSTGRES_PASSWORD: test-db
+          POSTGRES_DB: obitrend_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U obitrend -d obitrend_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

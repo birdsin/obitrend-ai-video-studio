@@ -1,17 +1,21 @@
 from uuid import UUID
 from typing import Literal
 from app.auth import current_owner
+from app.scene_plan import Screenplay
+from app.reference_manifest import ContinuityManifest, Reference
 from app import project_store
 from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated
 from app.film_planner import plan_shots
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 class ProjectCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=160)
-    studio: str = "african_cinema"
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    studio: Literal["african_cinema", "animation", "international", "football", "commercial", "image_to_video"] = "african_cinema"
+    prompt: str = Field(default="", max_length=12000)
     target_duration_seconds: int = Field(default=60, ge=5, le=7200)
     aspect_ratio: Literal["16:9", "9:16", "1:1", "4:5"] = "16:9"
 
@@ -26,7 +30,7 @@ def create_plan(payload: PlanRequest):
 
 @router.post("")
 def create_project(payload: ProjectCreate, owner: UUID = Depends(current_owner)):
-    return project_store.create_project(owner, payload.title, payload.studio, payload.target_duration_seconds, payload.aspect_ratio)
+    return project_store.create_project(owner, payload.title, payload.studio, payload.target_duration_seconds, payload.aspect_ratio, payload.prompt)
 
 @router.get("")
 def list_projects(owner: UUID = Depends(current_owner)):
@@ -39,8 +43,6 @@ def get_project(project_id: UUID, owner: UUID = Depends(current_owner)):
         raise HTTPException(404, "Project not found")
     return project
 
-from app.scene_plan import Screenplay
-from app.reference_manifest import ContinuityManifest
 
 @router.post("/screenplay/validate")
 def validate_screenplay(payload: Screenplay):
@@ -49,3 +51,32 @@ def validate_screenplay(payload: Screenplay):
 @router.post("/references/validate")
 def validate_references(payload: ContinuityManifest):
     return {"valid": True, "reference_count": len(payload.references)}
+
+
+@router.get("/{project_id}/references")
+def list_references(project_id: UUID, owner: UUID = Depends(current_owner)):
+    if not project_store.get_project(owner, project_id):
+        raise HTTPException(404, "Project not found")
+    return project_store.list_references(owner, project_id)
+
+
+@router.post("/{project_id}/references", status_code=201)
+def register_reference(project_id: UUID, payload: Reference, owner: UUID = Depends(current_owner)):
+    try:
+        reference = project_store.create_reference(owner, project_id, payload)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if reference is None:
+        raise HTTPException(404, "Project not found")
+    return reference
+
+
+@router.put("/{project_id}/screenplay")
+def save_screenplay(project_id: UUID, payload: Screenplay, owner: UUID = Depends(current_owner)):
+    try:
+        saved = project_store.save_screenplay(owner, project_id, payload)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if not saved:
+        raise HTTPException(404, "Project not found")
+    return {"saved": True}
