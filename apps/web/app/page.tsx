@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import AuthWorkspace from "./auth-workspace";
 
 const studios = [
   ["African Cinema", "Build realistic African stories, scenes and films.", "🎬"],
@@ -93,6 +94,7 @@ export default function Home() {
           {["Story & screenplay","Cast & locations","Scenes & shot list","AI generation","Continuity review","Edit & export"].map((s, i) => <div key={s}><b>0{i+1}</b><span>{s}</span></div>)}
         </div>
       </section>
+      <AuthWorkspace/>
       <footer>OBITREND AI VIDEO STUDIO <span>Independent platform · Foundation release</span></footer>
     </main>
   );
