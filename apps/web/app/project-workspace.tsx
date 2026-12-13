@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react";
 import ReferencePanel from "./reference-panel";
 import SceneEditor from "./scene-editor";
+import GenerationPanel from "./generation-panel";
 
 type Project={id:string;title:string;target_duration_seconds:number;aspect_ratio:string};
 export default function ProjectWorkspace({accessToken}:{accessToken:string}){
@@ -51,5 +52,6 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  <p role="status">{notice}</p>
  {selected && <ReferencePanel key={selected} projectId={selected} accessToken={accessToken}/>}
  {active && <SceneEditor key={active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/>}
+ {active && <GenerationPanel key={active.id} projectId={active.id} accessToken={accessToken}/>}
  </section>;
 }
