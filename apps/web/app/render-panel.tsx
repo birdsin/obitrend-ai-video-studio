@@ -7,7 +7,7 @@ import {CutPanel} from "./cut-panel";
 type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string};
 export type CompletedClip = Pick<Job, "id" | "created_at" | "model_id">;
 type Asset = {id: string; asset_id: string; name: string};
-export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void}) {
+export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, onDraftDirty}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void; onDraftDirty: (dirty: boolean) => void}) {
   const [prompt, setPrompt] = useState(idea);
   const [asset, setAsset] = useState("");
   const [footage, setFootage] = useState<File | null>(null);
@@ -118,6 +118,6 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange}: {
     </details>
     {preview && <div><video className="referencePreview" playsInline controls src={preview} />
       <button className="secondary" onClick={() => setPreview(null)}>Close preview</button></div>}
-    <CutPanel projectId={projectId} clips={jobs.filter(j => j.status === "completed")} />
+    <CutPanel onDraftDirty={onDraftDirty} projectId={projectId} clips={jobs.filter(j => j.status === "completed")} />
   </section>;
 }

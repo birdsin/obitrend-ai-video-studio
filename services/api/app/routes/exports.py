@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import export_store
+from app import cut_draft_store, export_store
 from app.auth import current_owner
 from app.project_store import get_project
 from app.render_store import RenderError
@@ -31,6 +31,31 @@ class ExportRequest(BaseModel):
     audio_start_ms: int = Field(default=0, ge=0, lt=120000, strict=True)
     audio_volume_percent: int = Field(default=100, ge=0, le=100, strict=True)
     audio_layers: list[AudioLayer] = Field(default_factory=list, max_length=4)
+
+
+class CutDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=0, lt=2147483647, strict=True)
+    clip_ids: list[UUID] = Field(max_length=24)
+    audio_layers: list[AudioLayer] = Field(default_factory=list, max_length=4)
+
+
+@router.get("/draft")
+def get_cut_draft(project_id: UUID, owner: UUID = Depends(current_owner)):
+    try:
+        return cut_draft_store.get(owner, project_id)
+    except RenderError as exc:
+        raise HTTPException(exc.code, str(exc)) from exc
+
+
+@router.put("/draft")
+def save_cut_draft(project_id: UUID, payload: CutDraftRequest, owner: UUID = Depends(current_owner)):
+    try:
+        return cut_draft_store.save(owner, project_id, payload.revision, payload.clip_ids,
+                                    [layer.model_dump(mode="json") for layer in payload.audio_layers])
+    except RenderError as exc:
+        raise HTTPException(exc.code, str(exc)) from exc
 
 
 @router.post("", status_code=202)

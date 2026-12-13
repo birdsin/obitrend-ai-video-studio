@@ -13,8 +13,8 @@ function newLayer(id: string): AudioLayerSelection {
   return {key:crypto.randomUUID(),id,kind:"music",start:"0",volume:100};
 }
 
-export function SoundtrackPicker({projectId, layers, setLayers}: {
-  projectId: string; layers: AudioLayerSelection[]; setLayers: Dispatch<SetStateAction<AudioLayerSelection[]>>;
+export function SoundtrackPicker({projectId, layers, setLayers, onBusy}: {
+  projectId: string; layers: AudioLayerSelection[]; setLayers: Dispatch<SetStateAction<AudioLayerSelection[]>>; onBusy: (busy: boolean) => void;
 }) {
   const [tracks, setTracks] = useState<Soundtrack[]>([]);
   const [file, setFile] = useState<File | null>(null);
@@ -36,9 +36,9 @@ export function SoundtrackPicker({projectId, layers, setLayers}: {
   useEffect(() => () => {if (preview) URL.revokeObjectURL(preview.url);}, [preview]);
 
   async function request(fn: () => Promise<void>) {
-    setBusy(true); setNotice("");
+    setBusy(true); onBusy(true); setNotice("");
     try {await fn();} catch (err) {setNotice(err instanceof Error ? err.message : "Audio request failed.");}
-    finally {setBusy(false);}
+    finally {setBusy(false); onBusy(false);}
   }
   function update(key: string, change: Partial<AudioLayerSelection>) {
     setLayers(old => old.map(layer => layer.key === key ? {...layer,...change} : layer));
@@ -75,6 +75,7 @@ export function SoundtrackPicker({projectId, layers, setLayers}: {
         <legend>{label}</legend>
         <div className="controls">
           <label>Audio file<select aria-label={label + " audio file"} value={layer.id} onChange={e=>update(layer.key,{id:e.target.value})}>
+            {!tracks.some(track => track.id === layer.id) && <option value={layer.id}>Saved audio (not in library)</option>}
             {tracks.map(track => <option key={track.id} value={track.id}>{track.name} ({(track.duration_ms/1000).toFixed(2)}s)</option>)}
           </select></label>
           <label>Type<select aria-label={label + " type"} value={layer.kind} onChange={e=>update(layer.key,{kind:e.target.value as AudioKind})}>

@@ -35,7 +35,9 @@ export function Workspace() {
   const [studio, setStudio] = useState("african_cinema");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [screenplayDirty, setDirty] = useState(false);
+  const [cutDirty, setCutDirty] = useState(false);
+  const dirty = screenplayDirty || cutDirty;
   const editor = useRef<HTMLElement>(null);
 
   async function action(fn: () => Promise<void>) {
@@ -68,11 +70,12 @@ export function Workspace() {
   }, [dirty]);
   function select(row: Project) {
     setDirty(false);
+    setCutDirty(false);
     setActive(row);
     setRevision(n => n + 1);
     requestAnimationFrame(() => editor.current?.scrollIntoView({block: "start"}));
   }
-  function allowSwitch() { return !dirty || window.confirm("Leave your unsaved screenplay edits?"); }
+  function allowSwitch() { return !dirty || window.confirm("Leave your unsaved project edits?"); }
 
   return <>
     <form className="composer workform" onSubmit={e => {
@@ -90,7 +93,7 @@ export function Workspace() {
           if (session && !allowSwitch()) return;
           void action(async () => {
             if (!session) await auth().signinRedirect();
-            else { await auth().removeUser(); setSession(false); setProjects([]); setActive(null); setDirty(false); }
+            else { await auth().removeUser(); setSession(false); setProjects([]); setActive(null); setDirty(false); setCutDirty(false); }
           });
         }}>{session ? "Sign out of Studio" : "Sign in"}</button>}
       </div>
@@ -115,12 +118,12 @@ export function Workspace() {
       }}><strong>{row.title}</strong><span>{row.target_duration_seconds}s · {row.aspect_ratio}</span></button>)}
     </section>}
     {active && session && <section ref={editor} className="composer workform workspacePanel" aria-label="Production workspace">
-      <Editor key={active.id + ":" + revision} project={active} setDirty={setDirty} />
+      <Editor key={active.id + ":" + revision} project={active} setDirty={setDirty} setCutDirty={setCutDirty} />
     </section>}
   </>;
 }
 
-function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolean) => void}) {
+function Editor({project, setDirty, setCutDirty}: {project: Project; setDirty: (dirty: boolean) => void; setCutDirty: (dirty: boolean) => void}) {
   const prefix = "/projects/" + project.id;
   const [scenes, setScenes] = useState<Scene[]>(project.screenplay?.scenes ?? [scene()]);
   const [hasSavedScreenplay, setHasSavedScreenplay] = useState(Boolean(project.screenplay));
@@ -283,6 +286,6 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
     <p ref={status} className="notice" tabIndex={-1} role="status">{notice}</p>
     <p className="fineprint">Preview clips are five seconds each. Assigning one does not change the planned shot length. Save the screenplay to keep the selections.</p>
     <p className="fineprint">Locked references are saved with the shot plan. Visual consistency still depends on the rendering model.</p>
-    <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} onCompletedChange={setCompletedClips} />
+    <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} onCompletedChange={setCompletedClips} onDraftDirty={setCutDirty} />
   </>;
 }

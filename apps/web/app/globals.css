@@ -29,3 +29,5 @@ summary{cursor:pointer;margin-bottom:10px;color:var(--gold)}
 .headerActions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 
 fieldset.shotCard{min-width:0}.sceneCard audio{max-width:100%}
+
+.cutControls { border: 0; margin: 0; padding: 0; min-width: 0; }

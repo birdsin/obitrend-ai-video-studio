@@ -268,6 +268,68 @@ class PostgresWorkspace(unittest.TestCase):
             self.assertEqual(final.status_code, 200)
             self.assertEqual(final.content, path.read_bytes())
 
+    def test_cut_draft_restores_order_audio_and_protects_revisions(self):
+        pid = self.project().rsplit("/", 1)[1]
+        other_project = self.project(self.other).rsplit("/", 1)[1]
+        second_owned = self.project().rsplit("/", 1)[1]
+        a, b, unready, foreign, other_owned, track, foreign_track = [uuid4() for _ in range(7)]
+        with psycopg.connect(self.database) as conn:
+            for job, owner, project, status in (
+                (a, self.owner_id, pid, "completed"), (b, self.owner_id, pid, "completed"),
+                (unready, self.owner_id, pid, "queued"), (foreign, self.other_id, other_project, "completed"),
+                (other_owned, self.owner_id, second_owned, "completed"),
+            ):
+                conn.execute(
+                    """INSERT INTO render_jobs
+                       (id,project_id,owner_id,model_id,prompt,aspect_ratio,duration_seconds,request_id,status)
+                       VALUES (%s,%s,%s,%s,'Draft test','16:9',5,%s,%s)""",
+                    (job, project, owner, render_store.MODEL_ID, uuid4(), status),
+                )
+            conn.execute(
+                """INSERT INTO soundtracks (id,project_id,owner_id,name,duration_ms,size_bytes)
+                   VALUES (%s,%s,%s,'Sound',2000,100),(%s,%s,%s,'Outside',2000,100)""",
+                (track, pid, self.owner_id, foreign_track, other_project, self.other_id),
+            )
+        endpoint = "/api/exports/draft?project_id=" + pid
+        draft = {"revision": 0, "clip_ids": [str(b), str(a), str(b)], "audio_layers": [
+            {"soundtrack_id": str(track), "kind": "effect", "start_ms": 1250, "volume_percent": 40}
+        ]}
+        get = lambda: self.client.get(endpoint, headers=self.owner)
+        put = lambda value: self.client.put(endpoint, headers=self.owner, json=value)
+        self.assertEqual(get().json()["revision"], 0)
+        self.assertEqual(self.client.get(endpoint, headers=self.other).status_code, 404)
+        self.assertEqual(self.client.put(endpoint, headers=self.other, json=draft).status_code, 404)
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        for clip in (unready, foreign, other_owned):
+            self.assertEqual(put({**draft, "clip_ids": [str(clip)]}).status_code, 422)
+        self.assertEqual(put({**draft, "audio_layers": [
+            {**draft["audio_layers"][0], "soundtrack_id": str(foreign_track)}
+        ]}).status_code, 422)
+        self.assertEqual(put({**draft, "audio_layers": [
+            {**draft["audio_layers"][0], "start_ms": 15000}
+        ]}).status_code, 422)
+        self.assertEqual(put({**draft, "clip_ids": [str(a)] * 25}).status_code, 422)
+        response = put(draft)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["revision"], 1)
+        opened = get().json()
+        self.assertEqual(opened["clip_ids"], draft["clip_ids"])
+        self.assertEqual(opened["audio_layers"], draft["audio_layers"])
+        self.assertIsNone(opened["warning"])
+        self.assertEqual(put({**draft, "clip_ids": []}).status_code, 409)
+        self.assertEqual(get().json()["clip_ids"], draft["clip_ids"])
+        with psycopg.connect(self.database) as conn:
+            conn.execute("DELETE FROM render_jobs WHERE id=%s", (a,))
+            self.assertEqual(conn.execute("SELECT count(*) FROM video_exports WHERE project_id=%s",
+                                          (pid,)).fetchone()[0], 0)
+        self.assertIn("Choose only completed clips", get().json()["warning"])
+        trimmed = put({**draft, "revision": 1, "clip_ids": [str(b)]})
+        self.assertEqual(trimmed.status_code, 200, trimmed.text)
+        self.assertEqual(trimmed.json()["revision"], 2)
+        self.assertEqual(get().json()["clip_ids"], [str(b)])
+        self.assertEqual(put({"revision": 2, "clip_ids": [], "audio_layers": []}).json()["revision"], 3)
+        self.assertEqual(get().json()["clip_ids"], [])
+
     def test_saved_shot_previews_restore_in_screenplay_order(self):
         project = self.project()
         pid = project.rsplit("/", 1)[1]

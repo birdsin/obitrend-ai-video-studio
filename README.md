@@ -81,3 +81,8 @@ Apply migrations `005_soundtracks.sql` and `006_audio_layers.sql`. From **Assemb
 In a private test environment set `ENABLE_MP4_IMPORT=true` on the API, install FFmpeg with libx264 and ffprobe, and mount the same private media path as for export. No new database migration is needed. For an Internet-facing deployment, isolate the media processing runtime, keep FFmpeg patched, and use a reverse proxy with a 20 MiB request body limit and CPU/memory/process limits on the service. Imports default to off; each API process allows two concurrent uploads, and each account can save up to 24 imports per day.
 
 In a landscape or portrait project choose **Import your own MP4**. Use footage you have permission to upload: an H.264 MP4 of 5–30 seconds, at most 20 MiB, 1920 pixels on either edge, 2,073,600 pixels total and 60 fps. Studio saves the first five seconds at 24 fps, fitting the picture with bars if needed instead of cropping it. It does not copy source audio or metadata. The result stays private, can be played or downloaded, and works for shot assignments and ordered cuts just like an AI preview. Add dialogue, music or effects through the separate WAV audio timeline.
+
+
+### Save an unfinished cut
+
+Apply migration `007_cut_drafts.sql`. **Save cut draft** stores the clip order (including repeats) and up to four audio layers with their timing and volume in the private project. It does not export a video or edit the screenplay. After reopening the project, choose **Load saved cut**. You can keep one cut draft per project; if it changed elsewhere, Studio asks you to load that version before overwriting it.

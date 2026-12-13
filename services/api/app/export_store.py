@@ -18,6 +18,29 @@ def expire(conn):
              OR (status='queued' AND created_at < now() - interval '24 hours')""")
 
 
+def validate_media(conn, owner, project_id, aspect_ratio, clips, layers, soundtrack_id=None):
+    if clips:
+        rows = conn.execute(
+            """SELECT id FROM render_jobs WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s
+               AND status='completed' AND aspect_ratio=%s""",
+            (list(set(clips)), project_id, owner, aspect_ratio),
+        ).fetchall()
+        if len(rows) != len(set(clips)):
+            raise RenderError(422, "Choose only completed clips from this project")
+    if len(layers) > 4 or any(not 0 <= layer["start_ms"] < len(clips) * 5000 for layer in layers):
+        raise RenderError(422, "Use up to four audio layers and start each before the cut ends")
+    track_ids = {UUID(layer["soundtrack_id"]) for layer in layers}
+    if soundtrack_id:
+        track_ids.add(soundtrack_id)
+    if track_ids:
+        owned = conn.execute(
+            "SELECT id FROM soundtracks WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s",
+            (list(track_ids), project_id, owner),
+        ).fetchall()
+        if {track["id"] for track in owned} != track_ids:
+            raise RenderError(422, "Choose audio from this project")
+
+
 def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUID | None = None,
             start_ms: int = 0, volume_percent: int = 100, audio_layers: list[dict] | None = None):
     layers = audio_layers or []
@@ -28,31 +51,13 @@ def enqueue(owner: UUID, project_id: UUID, clips: list[UUID], soundtrack_id: UUI
         ).fetchone()
         if not project:
             raise RenderError(404, "Project not found")
-        source_rows = conn.execute(
-            """SELECT id FROM render_jobs WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s
-               AND status='completed' AND aspect_ratio=%s""",
-            (clips, project_id, owner, project["aspect_ratio"]),
-        ).fetchall()
-        if len(source_rows) != len(set(clips)):
-            raise RenderError(422, "Choose only completed clips from this project")
         if not soundtrack_id and (start_ms != 0 or volume_percent != 100):
             raise RenderError(422, "Select a soundtrack before setting its timing or volume")
         if not (0 <= start_ms < len(clips) * 5000) or not 0 <= volume_percent <= 100:
             raise RenderError(422, "Start the soundtrack before the cut ends and use 0–100% volume")
         if layers and soundtrack_id:
             raise RenderError(422, "Use a single soundtrack or audio layers, not both")
-        if len(layers) > 4 or any(layer["start_ms"] >= len(clips) * 5000 for layer in layers):
-            raise RenderError(422, "Use up to four audio layers and start each before the cut ends")
-        track_ids = {UUID(layer["soundtrack_id"]) for layer in layers}
-        if soundtrack_id:
-            track_ids.add(soundtrack_id)
-        if track_ids:
-            owned = conn.execute(
-                "SELECT id FROM soundtracks WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s",
-                (list(track_ids), project_id, owner),
-            ).fetchall()
-            if {track["id"] for track in owned} != track_ids:
-                raise RenderError(422, "Choose audio from this project")
+        validate_media(conn, owner, project_id, project["aspect_ratio"], clips, layers, soundtrack_id)
         expire(conn)
         existing = conn.execute(
             f"""SELECT {FIELDS} FROM video_exports
