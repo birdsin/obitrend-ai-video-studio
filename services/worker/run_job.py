@@ -59,18 +59,27 @@ def run(job):
                     raise RuntimeError("Continuity frame extraction failed")
                 cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
                 cmd.extend(["--image",str(frame)])
-        with subprocess.Popen(cmd) as proc:
-            try:
-                while proc.poll() is None:
-                    time.sleep(5)
-                    if not heartbeat(jid, attempt):
-                        raise RuntimeError("Job cancelled or lease lost")
-                if proc.returncode != 0 or not output.is_file():
-                    raise RuntimeError("Renderer failed")
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
+        # Retry renderer failures only; never retry cancellation or lease loss.
+        for retry in range(3):
+            output.unlink(missing_ok=True)
+            if not heartbeat(jid, attempt):
+                raise RuntimeError("Job cancelled or lease lost")
+            with subprocess.Popen(cmd, start_new_session=True) as proc:
+                try:
+                    while proc.poll() is None:
+                        time.sleep(5)
+                        if not heartbeat(jid, attempt):
+                            raise RuntimeError("Job cancelled or lease lost")
+                    if proc.returncode == 0 and output.is_file() and output.stat().st_size > 0:
+                        break
+                finally:
+                    if proc.poll() is None:
+                        import signal
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+            if retry == 2:
+                raise RuntimeError("Renderer failed after three attempts")
+            time.sleep(5)
         if shot["dialogue"]:
             voice = os.environ.get("DEFAULT_VOICE_MODEL")
             if shot.get("speaker_id"):
