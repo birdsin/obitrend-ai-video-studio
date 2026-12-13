@@ -63,3 +63,10 @@ def download_movie(project_id: UUID, job_id: UUID, owner: UUID = Depends(current
     if not path.is_file():
         raise HTTPException(404, "Movie file unavailable")
     return FileResponse(path, media_type="video/mp4", filename="obitrend-movie.mp4", headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+@router.get("/{project_id}/jobs")
+def history(project_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        return conn.execute("""SELECT id, status, total_shots, completed_shots, cancel_requested, updated_at
+            FROM generation_jobs WHERE project_id=%s AND owner_id=%s
+            ORDER BY updated_at DESC, id DESC LIMIT 50""", (project_id, owner)).fetchall()
