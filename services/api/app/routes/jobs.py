@@ -121,3 +121,19 @@ def stream_movie(project_id: UUID, job_id: UUID, expires: int, signature: str = 
     if not path.is_file():
         raise HTTPException(404, "Movie unavailable")
     return FileResponse(path, media_type="video/mp4", filename="obitrend-movie.mp4", content_disposition_type="attachment" if download else "inline", headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"})
+
+
+@router.get("/{project_id}/usage")
+def project_usage(project_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        if not conn.execute("SELECT id FROM projects WHERE id=%s AND owner_id=%s", (project_id, owner)).fetchone():
+            raise HTTPException(404, "Project not found")
+        return conn.execute("""SELECT count(*) AS submitted_jobs,
+            count(*) FILTER (WHERE status='succeeded') AS completed_jobs,
+            count(*) FILTER (WHERE status='failed') AS failed_jobs,
+            count(*) FILTER (WHERE status='cancelled') AS cancelled_jobs,
+            count(*) FILTER (WHERE status IN ('queued','running')) AS active_jobs,
+            coalesce(sum(total_shots),0) AS requested_shots,
+            coalesce(sum(completed_shots),0) AS recorded_completed_shots
+            FROM generation_jobs WHERE project_id=%s AND owner_id=%s""",
+            (project_id, owner)).fetchone()
