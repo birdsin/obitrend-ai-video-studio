@@ -82,8 +82,8 @@ def enqueue(owner_id: UUID, payload, request_id: UUID, enabled: bool):
             raise RenderError(429, "The render queue is full. Try again after a clip finishes")
         daily = conn.execute(
             """SELECT count(*) AS n FROM render_jobs
-               WHERE owner_id=%s AND created_at > now() - interval '24 hours'""",
-            (owner_id,),
+               WHERE owner_id=%s AND model_id=%s AND created_at > now() - interval '24 hours'""",
+            (owner_id, MODEL_ID),
         ).fetchone()["n"]
         if daily >= 30:
             raise RenderError(429, "Daily render limit reached")

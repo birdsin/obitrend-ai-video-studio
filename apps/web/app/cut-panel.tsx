@@ -5,7 +5,7 @@ import {api, json} from "./session";
 import {SoundtrackPicker, type AudioLayerSelection} from "./soundtrack-picker";
 
 type Cut = {id: string; status: string; duration_seconds: number; error?: string; soundtrack_id?: string; audio_start_ms?: number; audio_volume_percent?: number; audio_layers?: {kind:string; start_ms:number; volume_percent:number}[]};
-type Clip = {id: string; created_at: string};
+type Clip = {id: string; created_at: string; model_id: string};
 type PreviewOrder = {clip_ids: string[]; missing_shots: number; planned_seconds: number; preview_seconds: number};
 export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]}) {
   const [picked, setPicked] = useState<string[]>([]);
@@ -45,7 +45,7 @@ export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]})
   }
   function label(id: string) {
     const c = clips.find(row => row.id === id);
-    return c ? "Clip from " + new Date(c.created_at).toLocaleString() + " · " + id.slice(0, 5) : "Clip " + id.slice(0, 5);
+    return c ? (c.model_id === "imported-mp4" ? "Imported MP4 · " : "AI preview · ") + new Date(c.created_at).toLocaleString() + " · " + id.slice(0, 5) : "Clip " + id.slice(0, 5);
   }
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>

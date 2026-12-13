@@ -4,12 +4,13 @@ import {useEffect, useRef, useState} from "react";
 import {api, json} from "./session";
 import {CutPanel} from "./cut-panel";
 
-type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string};
-export type CompletedClip = Pick<Job, "id" | "created_at">;
+type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string};
+export type CompletedClip = Pick<Job, "id" | "created_at" | "model_id">;
 type Asset = {id: string; asset_id: string; name: string};
 export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void}) {
   const [prompt, setPrompt] = useState(idea);
   const [asset, setAsset] = useState("");
+  const [footage, setFootage] = useState<File | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -70,12 +71,36 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange}: {
         <button disabled={busy || !prompt.trim()}>Queue 5-second render</button>
       </div>
     </form>}
+    {supported && <form className="sceneCard" onSubmit={e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const file = footage;
+      if (!file || busy) return;
+      void run(async () => {
+        if (file.size > 20 * 1024 * 1024) throw new Error("Choose an MP4 up to 20 MiB.");
+        const job: Job = await api("/generations/import?project_id=" + projectId, {
+          method: "POST", headers: {"Content-Type": "video/mp4"}, body: file,
+        });
+        setJobs(old => [job, ...old.filter(j => j.id !== job.id)]);
+        form.reset();
+        setFootage(null);
+        setNotice("MP4 imported. The five-second clip is ready to assign or add to your cut.");
+      });
+    }}>
+      <h3>Import your own MP4</h3>
+      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Studio keeps the first five seconds, removes source audio, and fits the clip to your project without cropping. Add audio in the timeline below.</p>
+      <div className="controls">
+        <label>MP4 footage<input type="file" accept="video/mp4,.mp4" disabled={busy} required
+          onChange={e => setFootage(e.target.files?.[0] ?? null)} /></label>
+        <button disabled={busy || !footage}>Import MP4</button>
+      </div>
+    </form>}
     <p className="notice" role="status">{notice}</p>
     <details className="sceneCard" open>
-      <summary>Render history ({jobs.length})</summary>
-      <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => setJobs(await api(listUrl)))}>Refresh renders</button>
+      <summary>Clip history ({jobs.length})</summary>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => setJobs(await api(listUrl)))}>Refresh clips</button>
       <ul className="referenceList">{jobs.map(j => <li key={j.id} className="shotCard">
-        <p>{new Date(j.created_at).toLocaleString()} · {j.status}</p>
+        <p>{j.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(j.created_at).toLocaleString()} · {j.status}</p>
         {j.error && <p>{j.error}</p>}
         {j.status === "completed" && <div className="controls">
           <button className="secondary" disabled={busy} onClick={() => void run(async () => setPreview(URL.createObjectURL(await api("/generations/" + j.id + "/download", {}, true))))}>Play</button>

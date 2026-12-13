@@ -19,7 +19,7 @@ from PIL import Image
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from app.main import app
-from app import render_store, export_store
+from app import clip_import, render_store, export_store
 from app.workers.wan import Config, infer_command, verify_output
 from app.workers.assemble import assemble
 from app.soundtrack_store import canonical_wav
@@ -216,6 +216,57 @@ class PostgresWorkspace(unittest.TestCase):
                          params={"project_id":pid}).status_code, 404)
         self.assertEqual(self.client.get("/api/exports/"+export_id+"/download",
                          headers=self.other).status_code, 404)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_imported_mp4_is_private_and_works_in_real_export(self):
+        pid = self.project().rsplit("/", 1)[1]
+        endpoint = "/api/generations/import?project_id=" + pid
+        root = Path(os.environ["PRIVATE_MEDIA_ROOT"])
+        source = root / "camera.mp4"
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                        "-i", "color=c=blue:s=180x320:r=30:d=7", "-f", "lavfi",
+                        "-i", "sine=frequency=500:duration=7", "-c:a", "aac", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", "-threads", "1", str(source)], check=True, timeout=30)
+        data = source.read_bytes()
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT": "false"}):
+            self.assertEqual(self.client.post(endpoint, headers=self.owner, content=data).status_code, 503)
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT": "true", "ENABLE_CPU_EXPORT": "true",
+                                     "ENABLE_SELF_HOSTED_RENDER": "false"}):
+            self.assertEqual(self.client.post(endpoint, headers=self.other, content=data).status_code, 404)
+            self.assertEqual(self.client.post(endpoint, headers=self.owner, content=b"not MP4").status_code, 422)
+            with patch.object(clip_import, "MAX_BYTES", 10):
+                self.assertEqual(self.client.post(endpoint, headers=self.owner, content=data).status_code, 413)
+            result = self.client.post(endpoint, headers=self.owner, content=data)
+            self.assertEqual(result.status_code, 201, result.text)
+            clip = result.json()
+            self.assertEqual((clip["model_id"], clip["status"], clip["duration_seconds"]),
+                             ("imported-mp4", "completed", 5))
+            listing = self.client.get("/api/generations", params={"project_id": pid}, headers=self.owner)
+            self.assertEqual([row["id"] for row in listing.json()], [clip["id"]])
+            self.assertEqual(len(list((root / "renders").iterdir())), 1)
+            download = "/api/generations/" + clip["id"] + "/download"
+            self.assertEqual(self.client.get(download, headers=self.other).status_code, 404)
+            response = self.client.get(download, headers=self.owner)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            render_path = root / "renders" / (clip["id"] + ".mp4")
+            self.assertEqual(response.content, render_path.read_bytes())
+            audio = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a",
+                                             "-show_entries", "stream=index", "-of", "csv=p=0", str(render_path)],
+                                            timeout=10)
+            self.assertEqual(audio, b"")
+            queued = self.client.post("/api/exports", headers=self.owner,
+                                      json={"project_id": pid, "clip_ids": [clip["id"]]})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            job = queued.json()
+            worker = uuid4()
+            claimed = export_store.claim(worker)
+            path = assemble(root, claimed["id"], claimed["clip_ids"], claimed["aspect_ratio"])
+            verify_output(Config(root, root, root, "python", "ffmpeg", "ffprobe"), path, 1280, 720)
+            self.assertTrue(export_store.finish(worker, claimed["id"]))
+            final = self.client.get("/api/exports/" + job["id"] + "/download", headers=self.owner)
+            self.assertEqual(final.status_code, 200)
+            self.assertEqual(final.content, path.read_bytes())
 
     def test_saved_shot_previews_restore_in_screenplay_order(self):
         project = self.project()

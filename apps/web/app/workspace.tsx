@@ -243,7 +243,7 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
               {x.clip_id && !completedClips.some(c => c.id === x.clip_id) &&
                 <option value={x.clip_id}>Saved preview · {x.clip_id.slice(0, 8)}</option>}
               {completedClips.map(c => <option key={c.id} value={c.id}>
-                {new Date(c.created_at).toLocaleString()} · {c.id.slice(0, 8)}
+                {c.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(c.created_at).toLocaleString()} · {c.id.slice(0, 8)}
               </option>)}
             </select></label>
             <div className="refChecks">{refs.map(r => <label key={r.id}><input type="checkbox" checked={x.reference_ids.includes(r.id)} onChange={e => updateShot(xi, {...x, reference_ids: e.target.checked ? [...x.reference_ids, r.id] : x.reference_ids.filter(id => id !== r.id)})} />{r.name}</label>)}</div>

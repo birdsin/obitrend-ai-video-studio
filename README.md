@@ -62,7 +62,7 @@ An HTTPS production build includes a Web App Manifest, icons and an offline mess
 
 ## Assemble and download a cut
 
-Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed five-second clips from a single project for a two-minute maximum MP4. There is no external footage import or long-film assembly in this version. The output is private and available only after a duration and format check.
+Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed five-second clips from a single project for a two-minute maximum MP4. Imported clips and AI previews can be mixed in the same cut. There is no full-length film assembly in this version. The output is private and available only after a duration and format check.
 
 Assign completed previews to shots in the screenplay, then save it. **Use saved shot order** copies those selections into the assembly list. Unassigned shots are reported and skipped; the preview cut uses five seconds per clip, even if the screenplay calls for longer shots.
 
@@ -74,3 +74,10 @@ Save a screenplay with dialogue, then choose **Download screenplay SRT** for you
 ### Optional audio timeline
 
 Apply migrations `005_soundtracks.sql` and `006_audio_layers.sql`. From **Assemble a cut → Audio timeline**, upload 16-bit PCM WAV files you have permission to use (mono or stereo, up to 8 MB and 60 seconds per file). Add up to four layers, label each as music, dialogue or a sound effect, and set its **Start time** and **Volume**. Each start is entered in seconds to three decimals; the worker mixes the selected layers into one AAC track at their selected timings. The mix is trimmed or padded at the end of the cut and peak-limited when layers overlap. Export with no layers for a silent cut. Existing one-soundtrack exports remain available. The audio type is a label, not speech generation, audio separation, or lip-sync.
+
+
+### Import your own footage (no GPU)
+
+In a private test environment set `ENABLE_MP4_IMPORT=true` on the API, install FFmpeg with libx264 and ffprobe, and mount the same private media path as for export. No new database migration is needed. For an Internet-facing deployment, isolate the media processing runtime, keep FFmpeg patched, and use a reverse proxy with a 20 MiB request body limit and CPU/memory/process limits on the service. Imports default to off; each API process allows two concurrent uploads, and each account can save up to 24 imports per day.
+
+In a landscape or portrait project choose **Import your own MP4**. Use footage you have permission to upload: an H.264 MP4 of 5–30 seconds, at most 20 MiB, 1920 pixels on either edge, 2,073,600 pixels total and 60 fps. Studio saves the first five seconds at 24 fps, fitting the picture with bars if needed instead of cropping it. It does not copy source audio or metadata. The result stays private, can be played or downloaded, and works for shot assignments and ordered cuts just like an AI preview. Add dialogue, music or effects through the separate WAV audio timeline.
