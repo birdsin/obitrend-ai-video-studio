@@ -72,11 +72,24 @@ def run(job):
                     proc.kill()
                     proc.wait()
         if shot["dialogue"]:
+            voice = os.environ.get("DEFAULT_VOICE_MODEL")
+            if shot.get("speaker_id"):
+                from voice_registry import resolve_voice
+                with connect() as conn:
+                    speaker = conn.execute("""SELECT id FROM project_references
+                        WHERE id=%s AND project_id=%s AND owner_id=%s AND kind='character'""",
+                        (shot["speaker_id"], job["project_id"], job["owner_id"])).fetchone()
+                if not speaker:
+                    raise RuntimeError("Speaker is not a project character")
+                voice = str(resolve_voice(Path(os.environ["VOICE_REGISTRY_PATH"]),
+                    Path(os.environ["VOICE_MODEL_ROOT"]), str(job["project_id"]), str(shot["speaker_id"])))
+            if not voice:
+                raise RuntimeError("No voice configured")
             voiced = output.with_suffix(".voiced.mp4")
             script = Path(__file__).with_name("dialogue_audio.py")
             cmd = [sys.executable, "-c",
                    "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]))",
-                   str(output), os.environ["DEFAULT_VOICE_MODEL"], str(voiced), str(shot["duration_seconds"])]
+                   str(output), voice, str(voiced), str(shot["duration_seconds"])]
             with subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.PIPE, text=True) as proc:
                 try:
                     proc.stdin.write(shot["dialogue"])
