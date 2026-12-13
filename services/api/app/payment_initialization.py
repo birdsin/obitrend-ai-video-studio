@@ -9,6 +9,9 @@ def initialize_payment(owner_id, email):
     if os.getenv("STUDIO_PAYMENT_INITIALIZATION_ENABLED") != "true":
         raise RuntimeError("Payment initialization disabled")
     amount = int(os.environ["STUDIO_CHECKOUT_AMOUNT_KOBO"])
+    seconds = int(os.environ["STUDIO_CHECKOUT_GENERATION_SECONDS"])
+    if not 1 <= seconds <= 10000000:
+        raise ValueError("Invalid server entitlement")
     if not 100 <= amount <= 100000000:
         raise ValueError("Invalid server price")
     if not isinstance(email, str) or len(email)>254 or email.count("@")!=1:
@@ -18,8 +21,8 @@ def initialize_payment(owner_id, email):
     reference = "studio-" + payment_id.hex
     with connect() as conn:
         conn.execute("""INSERT INTO studio_payment_records
-            (id,owner_id,provider,provider_reference,amount_kobo)
-            VALUES (%s,%s,'paystack',%s,%s)""", (payment_id,owner_id,reference,amount))
+            (id,owner_id,provider,provider_reference,amount_kobo,approved_seconds)
+            VALUES (%s,%s,'paystack',%s,%s,%s)""", (payment_id,owner_id,reference,amount,seconds))
     payload = json.dumps({"email":email,"amount":amount,"currency":"NGN","reference":reference}).encode()
     req = Request("https://api.paystack.co/transaction/initialize", data=payload,
         headers={"Authorization":"Bearer "+secret,"Content-Type":"application/json"}, method="POST")
