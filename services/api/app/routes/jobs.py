@@ -47,3 +47,19 @@ def cancel(project_id: UUID, job_id: UUID, owner: UUID = Depends(current_owner))
     if not row:
         raise HTTPException(404, "Active job not found")
     return row
+
+
+from pathlib import Path
+from fastapi.responses import FileResponse
+
+@router.get("/{project_id}/jobs/{job_id}/download")
+def download_movie(project_id: UUID, job_id: UUID, owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        row = conn.execute("SELECT attempts FROM generation_jobs WHERE id=%s AND project_id=%s AND owner_id=%s AND status='succeeded'", (job_id, project_id, owner)).fetchone()
+    root = os.getenv("PRIVATE_RENDER_ROOT")
+    if not row or not root:
+        raise HTTPException(404, "Completed movie not found")
+    path = Path(root) / str(job_id) / str(row["attempts"]) / "final.mp4"
+    if not path.is_file():
+        raise HTTPException(404, "Movie file unavailable")
+    return FileResponse(path, media_type="video/mp4", filename="obitrend-movie.mp4", headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
