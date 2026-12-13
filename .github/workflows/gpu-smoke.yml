@@ -1,0 +1,28 @@
+name: Independent GPU inference test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: [self-hosted, linux, x64, obitrend-gpu]
+    environment: gpu-test
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify local GPU environment
+        env:
+          WAN_T2V_MODEL: ${{ vars.WAN_T2V_MODEL }}
+          WAN_I2V_MODEL: ${{ vars.WAN_I2V_MODEL }}
+        run: |
+          test -n "$WAN_T2V_MODEL"
+          test -n "$WAN_I2V_MODEL"
+          nvidia-smi
+          python3 services/worker/preflight.py
+      - name: Generate and validate actual video
+        env:
+          WAN_T2V_MODEL: ${{ vars.WAN_T2V_MODEL }}
+          WAN_I2V_MODEL: ${{ vars.WAN_I2V_MODEL }}
+        run: python3 services/worker/smoke_render.py
