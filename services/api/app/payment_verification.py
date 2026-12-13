@@ -4,6 +4,15 @@ from urllib.request import Request, urlopen
 from urllib.parse import quote
 from app.project_store import connect
 
+def allocate(conn, payment):
+    seconds = payment["approved_seconds"]
+    if not seconds or seconds < 1:
+        raise ValueError("Missing approved checkout entitlement")
+    conn.execute("""INSERT INTO studio_generation_grants
+        (payment_id, granted_seconds, remaining_seconds) VALUES (%s,%s,%s)
+        ON CONFLICT (payment_id) DO NOTHING""", (payment["id"], seconds, seconds))
+    return payment
+
 def verify_pending_payment(owner_id, payment_id):
     if os.getenv("STUDIO_PAYMENT_VERIFICATION_ENABLED") != "true":
         raise RuntimeError("Payment verification disabled")
@@ -15,7 +24,11 @@ def verify_pending_payment(owner_id, payment_id):
     if not payment:
         raise ValueError("Payment not found")
     if payment["status"] == "verified":
-        return payment
+        with connect() as conn:
+            locked = conn.execute("SELECT * FROM studio_payment_records WHERE id=%s AND owner_id=%s AND status='verified' FOR UPDATE", (payment_id, owner_id)).fetchone()
+            if not locked:
+                raise ValueError("Payment state changed")
+            return allocate(conn, locked)
     if payment["status"] != "pending":
         raise ValueError("Payment is not pending")
     reference = payment["provider_reference"]
@@ -33,9 +46,9 @@ def verify_pending_payment(owner_id, payment_id):
             WHERE id=%s AND owner_id=%s AND status='pending'
             RETURNING *""", (payment_id, owner_id)).fetchone()
         if row:
-            return row
+            return allocate(conn, row)
         row = conn.execute("""SELECT * FROM studio_payment_records
             WHERE id=%s AND owner_id=%s AND status='verified'""", (payment_id, owner_id)).fetchone()
         if not row:
             raise ValueError("Payment state changed")
-        return row
+        return allocate(conn, row)
