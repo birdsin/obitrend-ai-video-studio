@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect, useState} from "react";
+import {MAX_CUT_CLIPS, MAX_CUT_SECONDS} from "./cut-limits";
 import {api, json} from "./session";
 import {SoundtrackPicker, type AudioKind, type AudioLayerSelection} from "./soundtrack-picker";
 
@@ -30,7 +31,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   const lengths: Record<string,number> = {...savedLengths, ...Object.fromEntries(clips.map(c => [c.id,c.duration_seconds]))};
   const duration = picked.reduce((sum,id) => sum + (lengths[id] ?? 0), 0);
   const missingClip = picked.some(id => !lengths[id]);
-  const invalidCut = missingClip || duration > 120;
+  const invalidCut = missingClip || duration > MAX_CUT_SECONDS;
   const active = cuts.some(c => c.status === "queued" || c.status === "running");
 
   useEffect(() => {
@@ -86,7 +87,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   }
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>
-    <p className="fineprint">Join up to 24 completed Studio clips in order, for up to 120 seconds. Export a single MP4, with or without layered audio, without starting a new AI render.</p>
+    <p className="fineprint">Join up to {MAX_CUT_CLIPS} completed Studio clips in order, for up to five minutes and 192 MiB. Export a single MP4, with or without layered audio, without starting a new AI render.</p>
     <p className="fineprint">Save this cut separately from your screenplay. When you reopen the project, use Load saved cut to pick up where you left off.</p>
     <div className="controls">
       <button type="button" disabled={busy || audioBusy || !dirty || invalidCut} onClick={() => void action(async () => {
@@ -110,8 +111,8 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
       void action(async () => {
         const order: PreviewOrder = await api("/projects/" + projectId + "/preview-order");
         if (!order.clip_ids.length) throw new Error("Assign at least one completed preview to a shot, then save the screenplay.");
-        if (order.clip_ids.length > 24) throw new Error("This screenplay has more than 24 previews. Choose a smaller set for this cut.");
-        if (order.preview_seconds > 120) throw new Error("This preview order exceeds 120 seconds. Choose a smaller set for this cut.");
+        if (order.clip_ids.length > MAX_CUT_CLIPS) throw new Error(`This screenplay has more than ${MAX_CUT_CLIPS} previews. Choose a smaller set for this cut.`);
+        if (order.preview_seconds > MAX_CUT_SECONDS) throw new Error("This preview order exceeds five minutes. Choose a smaller set for this cut.");
         setPicked(order.clip_ids);
         setSavedLengths(order.clip_lengths);
         const missing = order.missing_shots ? ` ${order.missing_shots} shot(s) without an available clip were skipped.` : "";
@@ -124,9 +125,9 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
         <label>Completed clip<select value={clip} onChange={e => setClip(e.target.value)}>
           <option value="">Choose a clip</option>{clips.map(c => <option key={c.id} value={c.id}>{label(c.id)}</option>)}
         </select></label>
-        <button type="button" className="secondary" disabled={!clip || picked.length >= 24 || duration + (lengths[clip] ?? 0) > 120 || busy} onClick={() => setPicked(old => [...old, clip])}>Add to cut</button>
+        <button type="button" className="secondary" disabled={!clip || picked.length >= MAX_CUT_CLIPS || duration + (lengths[clip] ?? 0) > MAX_CUT_SECONDS || busy} onClick={() => setPicked(old => [...old, clip])}>Add to cut</button>
       </div>}
-      {picked.length > 0 && <p className="fineprint">{missingClip ? "Remove unavailable clips to save or export." : `Cut length: ${duration}s / 120s`}</p>}
+      {picked.length > 0 && <p className="fineprint">{missingClip ? "Remove unavailable clips to save or export." : `Cut length: ${duration}s / ${MAX_CUT_SECONDS}s`}</p>}
       <ol>{picked.map((id,i) => <li key={id+":"+i} className="shotCard">{label(id)}
         <div className="controls">
           <button type="button" className="secondary" disabled={!i || busy} onClick={() => move(i, -1)}>Move up</button>

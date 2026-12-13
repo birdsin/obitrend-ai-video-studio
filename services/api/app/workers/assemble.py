@@ -15,6 +15,11 @@ LOG = logging.getLogger("studio.export")
 MAX_EXPORT = 192 * 1024 * 1024
 
 
+class CutTooLarge(ValueError):
+    """A cut must fit the private download size budget."""
+
+
+
 def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
              soundtrack_id: UUID | None = None, start_ms: int = 0, volume_percent: int = 100,
              audio_layers: list[dict] | None = None, duration_seconds: int | None = None):
@@ -45,7 +50,7 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
             source = root / "renders" / f"{clip_id}.mp4"
             byte_count += source.stat().st_size
             if byte_count >= MAX_EXPORT - 1024 * 1024:
-                raise ValueError("Export is too large")
+                raise CutTooLarge("Export is too large")
             filename = f"clip-{i}.mp4"
             os.link(source, temp / filename)
             lines.append(f"file {filename}")
@@ -79,6 +84,8 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         cmd += ["-movflags", "+faststart", "-fs", str(MAX_EXPORT), str(final)]
         subprocess.run(cmd, check=True, timeout=300, stdout=subprocess.DEVNULL)
 
+        if final.stat().st_size >= MAX_EXPORT:
+            raise CutTooLarge("Export is too large")
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration:stream=width,height,codec_name,codec_type,duration",
@@ -91,7 +98,7 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         seconds = float(info["format"]["duration"])
         if (abs(seconds-duration) > .1 or len(video) != 1 or video[0]["codec_name"] != "h264"
                 or abs(float(video[0]["duration"])-duration) > .1
-                or (video[0]["width"], video[0]["height"]) != expected or final.stat().st_size > MAX_EXPORT):
+                or (video[0]["width"], video[0]["height"]) != expected):
             raise ValueError("Output duration or format did not match the requested cut")
         if layers:
             if len(audio) != 1 or audio[0]["codec_name"] != "aac" or abs(float(audio[0]["duration"])-duration) > .1:
@@ -125,7 +132,9 @@ def main():
         except Exception as exc:
             LOG.error("Export %s did not complete (%s)", job["id"], type(exc).__name__)
             try:
-                export_store.finish(worker_id, job["id"], "Unable to assemble these clips.")
+                export_store.finish(worker_id, job["id"],
+                                    "This cut is too large. Use fewer or smaller clips (192 MiB limit)."
+                                    if isinstance(exc, CutTooLarge) else "Unable to assemble these clips.")
             except Exception:
                 LOG.warning("Failed export could not be recorded; lease will expire")
             continue

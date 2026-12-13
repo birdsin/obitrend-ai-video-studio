@@ -62,7 +62,7 @@ An HTTPS production build includes a Web App Manifest, icons and an offline mess
 
 ## Assemble and download a cut
 
-Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed clips from a single project, with a two-minute maximum MP4. Imports can be five or ten seconds; AI previews are five seconds. Imported clips and AI previews can be mixed in the same cut. There is no full-length film assembly in this version. The output is private and available only after a duration and format check.
+Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 60 completed clips from a single project, with a five-minute and 192 MiB maximum MP4. Imports can be five or ten seconds; AI previews are five seconds. Imported clips and AI previews can be mixed in the same cut. There is no full-length film assembly in this version. The output is private and available only after a duration and format check.
 
 Assign completed previews to shots in the screenplay, then save it. **Use saved shot order** copies those selections into the assembly list. Unassigned shots are reported and skipped; the preview cut uses the actual clip lengths, even if the screenplay calls for longer shots.
 
@@ -90,4 +90,4 @@ Apply migration `007_cut_drafts.sql`. **Save cut draft** stores the clip order (
 
 ### Mixed clip lengths
 
-Stop the API and workers before applying migration `008_mixed_clip_lengths.sql`, then restart them from the same revision. Existing five-second clips, cut drafts and export records are preserved. The import form defaults to five seconds and can keep ten when enough footage remains after the trim start. The assembled cut and preview subtitles use the actual clip lengths, without changing the planned screenplay runtime. Cuts remain capped at 120 seconds.
+Stop the API and workers before applying migration `008_mixed_clip_lengths.sql`, then restart them from the same revision. Existing five-second clips, cut drafts and export records are preserved. The import form defaults to five seconds and can keep ten when enough footage remains after the trim start. The assembled cut and preview subtitles use the actual clip lengths, without changing the planned screenplay runtime. Apply migration `009_five_minute_cuts.sql` for the five-minute limit. Existing exports and cut drafts are kept. This is editing and export only; AI previews are still five seconds. If an export is too large, shorten the cut or use smaller clips.

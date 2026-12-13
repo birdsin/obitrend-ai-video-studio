@@ -139,6 +139,6 @@ def list_jobs(owner_id: UUID, project_id: UUID):
         expire_abandoned(conn)
         return conn.execute(
             f"""SELECT {JOB_FIELDS} FROM render_jobs WHERE project_id=%s AND owner_id=%s
-                ORDER BY created_at DESC,id LIMIT 50""",
+                ORDER BY created_at DESC,id LIMIT 120""",
             (project_id, owner_id),
         ).fetchall()

@@ -2,8 +2,8 @@
 
 from uuid import UUID
 
-MAX_CUT_SECONDS = 120
-MAX_CUT_CLIPS = 24
+MAX_CUT_SECONDS = 300
+MAX_CUT_CLIPS = 60
 
 
 def clip_lengths(conn, owner, project, ratio, ids):

@@ -25,7 +25,7 @@ def validate_media(conn, owner, project_id, aspect_ratio, clips, layers, soundtr
         raise RenderError(422, "Choose only completed clips from this project")
     duration = sum(lengths[str(id_)] for id_ in clips)
     if duration > MAX_CUT_SECONDS:
-        raise RenderError(422, "A cut can be at most 120 seconds")
+        raise RenderError(422, f"A cut can be at most {MAX_CUT_SECONDS} seconds")
     if len(layers) > 4 or any(not 0 <= layer["start_ms"] < duration * 1000 for layer in layers):
         raise RenderError(422, "Use up to four audio layers and start each before the cut ends")
     track_ids = {UUID(layer["soundtrack_id"]) for layer in layers}

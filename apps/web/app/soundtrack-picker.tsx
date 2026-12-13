@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect, useState, type Dispatch, type SetStateAction} from "react";
+import {MAX_CUT_SECONDS} from "./cut-limits";
 import {api} from "./session";
 
 type Soundtrack = {id: string; name: string; duration_ms: number};
@@ -81,7 +82,7 @@ export function SoundtrackPicker({projectId, layers, setLayers, onBusy}: {
           <label>Type<select aria-label={label + " type"} value={layer.kind} onChange={e=>update(layer.key,{kind:e.target.value as AudioKind})}>
             <option value="music">Music</option><option value="dialogue">Dialogue</option><option value="effect">Sound effect</option>
           </select></label>
-          <label>Start time (seconds)<input aria-label={label + " start time"} type="number" min={0} max={119.999}
+          <label>Start time (seconds)<input aria-label={label + " start time"} type="number" min={0} max={MAX_CUT_SECONDS - 0.001}
             step={0.001} value={layer.start} onChange={e=>update(layer.key,{start:e.target.value})} /></label>
           <label>Volume ({layer.volume}%)<input aria-label={label + " volume"} type="range" min={0} max={100}
             step={1} value={layer.volume} onChange={e=>update(layer.key,{volume:Number(e.target.value)})} /></label>

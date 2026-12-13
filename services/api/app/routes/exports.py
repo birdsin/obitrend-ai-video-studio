@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import cut_draft_store, export_store
 from app.auth import current_owner
+from app.clip_timing import MAX_CUT_CLIPS, MAX_CUT_SECONDS
 from app.project_store import get_project
 from app.render_store import RenderError
 
@@ -20,15 +21,15 @@ class AudioLayer(BaseModel):
 
     soundtrack_id: UUID
     kind: Literal["music", "dialogue", "effect"] = "music"
-    start_ms: int = Field(ge=0, lt=120000, strict=True)
+    start_ms: int = Field(ge=0, lt=MAX_CUT_SECONDS * 1000, strict=True)
     volume_percent: int = Field(ge=0, le=100, strict=True)
 
 
 class ExportRequest(BaseModel):
     project_id: UUID
-    clip_ids: list[UUID] = Field(min_length=1, max_length=24)
+    clip_ids: list[UUID] = Field(min_length=1, max_length=MAX_CUT_CLIPS)
     soundtrack_id: UUID | None = None
-    audio_start_ms: int = Field(default=0, ge=0, lt=120000, strict=True)
+    audio_start_ms: int = Field(default=0, ge=0, lt=MAX_CUT_SECONDS * 1000, strict=True)
     audio_volume_percent: int = Field(default=100, ge=0, le=100, strict=True)
     audio_layers: list[AudioLayer] = Field(default_factory=list, max_length=4)
 
@@ -37,7 +38,7 @@ class CutDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     revision: int = Field(ge=0, lt=2147483647, strict=True)
-    clip_ids: list[UUID] = Field(max_length=24)
+    clip_ids: list[UUID] = Field(max_length=MAX_CUT_CLIPS)
     audio_layers: list[AudioLayer] = Field(default_factory=list, max_length=4)
 
 

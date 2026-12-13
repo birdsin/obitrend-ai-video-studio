@@ -349,7 +349,7 @@ class PostgresWorkspace(unittest.TestCase):
             self.assertEqual(self.client.post("/api/exports", headers=self.owner,
                              json={**payload,"audio_layers":[{**layers[0],"start_ms":15000}]}).status_code, 422)
             self.assertEqual(self.client.post("/api/exports", headers=self.owner,
-                             json={**payload,"clip_ids":[clips[0]]*13}).status_code, 422)
+                             json={**payload,"clip_ids":[clips[0]]*31}).status_code, 422)
             queued = self.client.post("/api/exports", headers=self.owner, json=payload)
             self.assertEqual(queued.status_code, 202, queued.text)
             self.assertEqual(queued.json()["duration_seconds"], 15)
@@ -375,6 +375,70 @@ class PostgresWorkspace(unittest.TestCase):
             self.assertGreater(frames[1][0], frames[1][2])
             self.assertLess(levels[0], 10)
             self.assertGreater(levels[1], 1000)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_five_minute_cut_reaches_its_last_subtitle_and_audio(self):
+        created = self.client.post("/api/projects", headers=self.owner, json={
+            "title": "Five-minute cut", "target_duration_seconds": 300,
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        pid = created.json()["id"]
+        project = "/api/projects/" + pid
+        root = Path(os.environ["PRIVATE_MEDIA_ROOT"])
+        clip = root / "source.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=320x180:r=24:d=5",
+                        "-c:v", "libx264", "-threads", "1", str(clip)], check=True, timeout=30)
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT": "true", "ENABLE_CPU_EXPORT": "true"}):
+            upload = self.client.post("/api/generations/import?project_id=" + pid, headers=self.owner, content=clip.read_bytes())
+            self.assertEqual(upload.status_code, 201, upload.text)
+            clip_id = upload.json()["id"]
+            scene = [{"action": "Synthetic shot", "duration_seconds": 5, "clip_id": clip_id}
+                     for _ in range(60)]
+            scene[-1]["dialogue"] = "We don finish."
+            screenplay = {"project_id": pid, "title": "Five-minute cut", "target_duration_seconds": 300,
+                          "scenes": [{"title": "Sequence", "shots": scene}]}
+            saved = self.client.put(project + "/screenplay", headers=self.owner, json=screenplay)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            subtitles = self.client.get(project + "/subtitles.srt", params={"timeline":"preview"}, headers=self.owner)
+            self.assertIn("00:04:55,000 --> 00:05:00,000\nWe don finish.", subtitles.text)
+
+            wav = io.BytesIO()
+            with wave.open(wav, "wb") as audio:
+                audio.setparams((1,2,48000,0,"NONE","not compressed"))
+                audio.writeframes(b"".join(struct.pack("<h", int(10000*math.sin(i*math.pi/10))) for i in range(48000)))
+            track = self.client.post(project + "/soundtracks?name=End+tone", headers=self.owner, content=wav.getvalue())
+            self.assertEqual(track.status_code, 201, track.text)
+            layers = [{"soundtrack_id":track.json()["id"], "start_ms":298000, "volume_percent":60}]
+            selection = {"clip_ids": [clip_id]*60, "audio_layers": layers}
+            draft = self.client.put("/api/exports/draft?project_id=" + pid, headers=self.owner,
+                                    json={**selection,"revision":0})
+            self.assertEqual(draft.status_code, 200, draft.text)
+            self.assertEqual(len(draft.json()["clip_ids"]), 60)
+            bad = self.client.post("/api/exports", headers=self.owner,
+                                   json={"project_id":pid, **selection, "clip_ids":[clip_id]*61})
+            self.assertEqual(bad.status_code, 422)
+            queued = self.client.post("/api/exports", headers=self.owner, json={"project_id":pid, **selection})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            self.assertEqual(queued.json()["duration_seconds"], 300)
+            worker = uuid4()
+            job = export_store.claim(worker)
+            output = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
+                              audio_layers=job["audio_layers"], duration_seconds=job["duration_seconds"])
+            self.assertTrue(export_store.finish(worker, job["id"]))
+            self.assertEqual(self.client.get("/api/exports/" + queued.json()["id"] + "/download",
+                                             headers=self.owner).content, output.read_bytes())
+            seconds = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                               "-of", "csv=p=0", str(output)], timeout=10)
+            self.assertEqual(float(seconds), 300)
+            peaks = []
+            for t in (297, 298.3):
+                pcm = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-ss", str(t), "-i", str(output), "-t", "0.2", "-vn",
+                    "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+                ], timeout=10)
+                peaks.append(max(abs(n[0]) for n in struct.iter_unpack("<h", pcm)))
+            self.assertLess(peaks[0], 10)
+            self.assertGreater(peaks[1], 1000)
 
     def test_cut_draft_restores_order_audio_and_protects_revisions(self):
         pid = self.project().rsplit("/", 1)[1]
@@ -416,7 +480,7 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual(put({**draft, "audio_layers": [
             {**draft["audio_layers"][0], "start_ms": 15000}
         ]}).status_code, 422)
-        self.assertEqual(put({**draft, "clip_ids": [str(a)] * 25}).status_code, 422)
+        self.assertEqual(put({**draft, "clip_ids": [str(a)] * 61}).status_code, 422)
         response = put(draft)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["revision"], 1)

@@ -127,7 +127,7 @@ def download_subtitles(
         if not preview["clip_ids"]:
             raise HTTPException(409, "Assign and save preview clips before exporting preview subtitles")
         if len(preview["clip_ids"]) > MAX_CUT_CLIPS or preview["preview_seconds"] > MAX_CUT_SECONDS:
-            raise HTTPException(409, "Preview subtitles support up to 24 clips and 120 seconds")
+            raise HTTPException(409, f"Preview subtitles support up to {MAX_CUT_CLIPS} clips and {MAX_CUT_SECONDS} seconds")
         lengths = preview["clip_lengths"]
     content = render_srt(screenplay, timeline, lengths)
     if not content:
