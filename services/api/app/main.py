@@ -17,3 +17,6 @@ app.add_middleware(
 app.include_router(health_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(generations_router, prefix="/api")
+
+from app.routes.media import router as media_router
+app.include_router(media_router, prefix="/api")
