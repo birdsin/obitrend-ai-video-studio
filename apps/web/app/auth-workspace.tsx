@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 import ProjectWorkspace from "./project-workspace";
 const issuer=process.env.NEXT_PUBLIC_AUTH_ISSUER||"";
 const client=process.env.NEXT_PUBLIC_AUTH_CLIENT_ID||"";
-const encode=(b:Uint8Array)=>btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const encode=(b:Uint8Array)=>btoa(String.fromCharCode(...Array.from(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 async function discovery(){
  const url=new URL(issuer);
  if(url.protocol!=="https:")throw Error("HTTPS identity provider required");
