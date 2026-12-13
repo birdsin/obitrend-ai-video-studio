@@ -24,3 +24,14 @@ def create_plan(payload: PlanRequest):
 @router.post("")
 def create_project(payload: ProjectCreate):
     return {"id": str(uuid4()), "status": "draft", **payload.model_dump()}
+
+from app.scene_plan import Screenplay
+from app.reference_manifest import ContinuityManifest
+
+@router.post("/screenplay/validate")
+def validate_screenplay(payload: Screenplay):
+    return {"valid": True, "scene_count": len(payload.scenes), "shot_count": sum(len(scene.shots) for scene in payload.scenes), "duration_seconds": payload.target_duration_seconds}
+
+@router.post("/references/validate")
+def validate_references(payload: ContinuityManifest):
+    return {"valid": True, "reference_count": len(payload.references)}
