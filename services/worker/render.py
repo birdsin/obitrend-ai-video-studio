@@ -12,6 +12,13 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--seconds", type=int, choices=range(1,13), default=5)
     args = p.parse_args()
+    render(args)
+
+_cached_key = None
+_cached_pipe = None
+
+def render(args):
+    global _cached_key, _cached_pipe
     import torch
     from diffusers import WanPipeline, WanImageToVideoPipeline
     from diffusers.utils import export_to_video, load_image
@@ -26,12 +33,22 @@ def main():
     if not model.is_dir():
         raise RuntimeError("Local model weights required")
     cls = WanImageToVideoPipeline if args.image else WanPipeline
-    pipe = cls.from_pretrained(str(model), torch_dtype=torch.bfloat16, local_files_only=True)
-    pipe.enable_model_cpu_offload()
-    if os.getenv("WAN_VAE_TILING", "true") == "true":
-        enable_tiling = getattr(pipe.vae, "enable_tiling", None)
-        if callable(enable_tiling):
-            enable_tiling()
+    key = (str(model.resolve()), bool(args.image))
+    if _cached_key != key or _cached_pipe is None:
+        import gc
+        _cached_pipe = None
+        _cached_key = None
+        gc.collect()
+        torch.cuda.empty_cache()
+        pipe = cls.from_pretrained(str(model), torch_dtype=torch.bfloat16, local_files_only=True)
+        pipe.enable_model_cpu_offload()
+        if os.getenv("WAN_VAE_TILING", "true") == "true":
+            enable_tiling = getattr(pipe.vae, "enable_tiling", None)
+            if callable(enable_tiling):
+                enable_tiling()
+        _cached_pipe = pipe
+        _cached_key = key
+    pipe = _cached_pipe
     kwargs = dict(prompt=args.prompt, height=480, width=832, num_frames=4 * ((args.seconds * 16 + 3) // 4) + 1,
                   num_inference_steps=steps, generator=torch.Generator(device="cuda").manual_seed(args.seed))
     if args.image:
