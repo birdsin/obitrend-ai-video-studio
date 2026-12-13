@@ -6,6 +6,7 @@ class FilmShot(BaseModel):
     duration_seconds: int = Field(ge=1, le=60)
     action: str = Field(min_length=1, max_length=8000)
     dialogue: str = Field(default="", max_length=4000)
+    speaker_id: UUID | None = None
     camera: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
 
