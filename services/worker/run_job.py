@@ -20,6 +20,8 @@ def run(job):
         if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
         output = root / f"{index+1:04d}.mp4"
+        checkpoint = output.with_suffix(".complete")
+        # A marker is published only after all shot processing and database progress succeed.
         prompt = shot["action"] + "\nCamera: " + shot["camera"]
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
         if shot["reference_ids"]:
@@ -143,6 +145,14 @@ def run(job):
                 RETURNING id""",(index+1,jid,attempt)).fetchone()
             if not row:
                 raise RuntimeError("Job cancelled or lease lost")
+        import hashlib
+        digest = hashlib.sha256()
+        with output.open("rb") as clip:
+            for chunk in iter(lambda: clip.read(1024 * 1024), b""):
+                digest.update(chunk)
+        temporary = checkpoint.with_suffix(".tmp")
+        temporary.write_text(digest.hexdigest(), encoding="ascii")
+        temporary.replace(checkpoint)
     if not heartbeat(jid, attempt):
         raise RuntimeError("Job cancelled or lease lost")
     # Keep the queue lease alive during potentially lengthy movie assembly.
