@@ -17,7 +17,7 @@ def run(job):
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
-        if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or shot["dialogue"]:
+        if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
         output = root / f"{index+1:04d}.mp4"
         prompt = shot["action"] + "\nCamera: " + shot["camera"]
@@ -49,6 +49,27 @@ def run(job):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+        if shot["dialogue"]:
+            voiced = output.with_suffix(".voiced.mp4")
+            script = Path(__file__).with_name("dialogue_audio.py")
+            cmd = [sys.executable, "-c",
+                   "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]))",
+                   str(output), os.environ["DEFAULT_VOICE_MODEL"], str(voiced), str(shot["duration_seconds"])]
+            with subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.PIPE, text=True) as proc:
+                try:
+                    proc.stdin.write(shot["dialogue"])
+                    proc.stdin.close()
+                    while proc.poll() is None:
+                        time.sleep(5)
+                        if not heartbeat(jid, attempt):
+                            raise RuntimeError("Job cancelled or lease lost")
+                    if proc.returncode or not voiced.is_file():
+                        raise RuntimeError("Dialogue rendering failed")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+            voiced.replace(output)
         with connect() as conn:
             row = conn.execute("""UPDATE generation_jobs SET completed_shots=%s, updated_at=now()
                 WHERE id=%s AND attempts=%s AND status='running' AND NOT cancel_requested AND lease_until>now()
