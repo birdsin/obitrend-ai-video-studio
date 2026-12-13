@@ -51,7 +51,7 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  <label>Open production<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
  <p role="status">{notice}</p>
  {selected && <ReferencePanel key={selected} projectId={selected} accessToken={accessToken}/>}
- {active && <SceneEditor key={active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/>}
- {active && <GenerationPanel key={active.id} projectId={active.id} accessToken={accessToken}/>}
+ {active && <SceneEditor key={"scene-"+active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/>}
+ {active && <GenerationPanel key={"generation-"+active.id} projectId={active.id} accessToken={accessToken}/>}
  </section>;
 }
