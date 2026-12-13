@@ -37,6 +37,23 @@ def run(job):
                 raise RuntimeError("Approved reference unavailable")
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
+        elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
+            if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
+                raise RuntimeError("Continuity requires image-to-video")
+            # Only bridge shots within the same scene, never across a scene cut.
+            scene_start = index == 0 or any(
+                index == sum(len(s["shots"]) for s in job["snapshot"]["scenes"][:n])
+                for n in range(1, len(job["snapshot"]["scenes"]))
+            )
+            if not scene_start:
+                previous = root / f"{index:04d}.mp4"
+                frame = root / f"{index:04d}-continuity.png"
+                subprocess.run(["ffmpeg","-nostdin","-y","-sseof","-0.15","-i",str(previous),
+                                "-map","0:v:0","-frames:v","1",str(frame)],check=True,timeout=30)
+                if not frame.is_file():
+                    raise RuntimeError("Continuity frame extraction failed")
+                cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
+                cmd.extend(["--image",str(frame)])
         with subprocess.Popen(cmd) as proc:
             try:
                 while proc.poll() is None:
