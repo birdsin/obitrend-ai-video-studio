@@ -25,21 +25,30 @@ export default function GenerationPanel({projectId,accessToken}:{projectId:strin
  useEffect(()=>{
   if(!id||!active)return;
   const controller=new AbortController();
+  let pending=false;
   async function poll(){
+   if(pending||document.hidden)return;
+   pending=true;
    try{const r=await fetch(base+"/"+id,{headers:{Authorization:"Bearer "+accessToken},signal:controller.signal});
    if(!r.ok)throw Error();const data=await r.json();if(!controller.signal.aborted)setJob(data);}
-   catch{if(!controller.signal.aborted)setNotice("Progress unavailable; retrying.");}
+   catch{if(!controller.signal.aborted)setNotice("Progress unavailable; retrying.");}finally{pending=false;}
   }
-  const timer=setInterval(poll,3000);void poll();
-  return ()=>{controller.abort();clearInterval(timer);};
+  const timer=setInterval(poll,5000);document.addEventListener("visibilitychange",poll);void poll();
+  return ()=>{controller.abort();clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
  },[id,active,base,accessToken]);
  async function loadMovie(){
   if(job?.status!=="succeeded")return;
   setBusy(true);setNotice("");
   try{const r=await fetch(base+"/"+job.id+"/download",{headers:{Authorization:"Bearer "+accessToken}});
    if(!r.ok)throw Error("Movie unavailable");
-   setMovie(URL.createObjectURL(await r.blob()));
-  }catch{setNotice("Unable to load completed movie.");}finally{setBusy(false);}
+   const limit=32*1024*1024;
+   const size=Number(r.headers.get("Content-Length")||0);
+   if(size>limit){await r.body?.cancel();throw Error("Movie exceeds mobile preview limit. Streaming support is required.");}
+   if(!r.body)throw Error("Streaming response unavailable");
+   const reader=r.body.getReader();const chunks:Uint8Array[]=[];let total=0;
+   try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit){await reader.cancel();throw Error("Movie exceeds mobile preview limit. Streaming support is required.");}chunks.push(value);}}finally{reader.releaseLock();}
+   setMovie(URL.createObjectURL(new Blob(chunks,{type:"video/mp4"})));
+  }catch(e){setNotice(e instanceof Error?e.message:"Unable to load completed movie.");}finally{setBusy(false);}
  }
  async function submit(cancel=false){
   if(!cancel)setMovie("");
