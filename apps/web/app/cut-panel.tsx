@@ -5,6 +5,7 @@ import {api, json} from "./session";
 
 type Cut = {id: string; status: string; duration_seconds: number; error?: string};
 type Clip = {id: string; created_at: string};
+type PreviewOrder = {clip_ids: string[]; missing_shots: number; planned_seconds: number; preview_seconds: number};
 export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]}) {
   const [picked, setPicked] = useState<string[]>([]);
   const [clip, setClip] = useState("");
@@ -47,14 +48,25 @@ export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]})
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>
     <p className="fineprint">Join up to 24 completed Studio clips in order. This exports a single silent MP4 without starting a new AI render.</p>
-    {!clips.length && <p>No completed clips yet.</p>}
-    {clips.length > 0 && <>
-      <div className="controls">
+    <button type="button" className="secondary" disabled={busy} onClick={() => {
+      if (picked.length && !window.confirm("Replace this cut list with the saved screenplay’s preview order?")) return;
+      void action(async () => {
+        const order: PreviewOrder = await api("/projects/" + projectId + "/preview-order");
+        if (!order.clip_ids.length) throw new Error("Assign at least one completed preview to a shot, then save the screenplay.");
+        if (order.clip_ids.length > 24) throw new Error("This screenplay has more than 24 previews. Choose a smaller set for this cut.");
+        setPicked(order.clip_ids);
+        const missing = order.missing_shots ? ` ${order.missing_shots} unassigned shot(s) were skipped.` : "";
+        setNotice(`Loaded the saved shot order: ${order.preview_seconds}s of preview footage for a ${order.planned_seconds}s plan.${missing}`);
+      });
+    }}>Use saved shot order</button>
+    {!clips.length && !picked.length && <p>No completed clips yet.</p>}
+    {(clips.length > 0 || picked.length > 0) && <>
+      {clips.length > 0 && <div className="controls">
         <label>Completed clip<select value={clip} onChange={e => setClip(e.target.value)}>
           <option value="">Choose a clip</option>{clips.map(c => <option key={c.id} value={c.id}>{label(c.id)}</option>)}
         </select></label>
         <button type="button" className="secondary" disabled={!clip || picked.length >= 24 || busy} onClick={() => setPicked(old => [...old, clip])}>Add to cut</button>
-      </div>
+      </div>}
       <ol>{picked.map((id,i) => <li key={id+":"+i} className="shotCard">{label(id)}
         <div className="controls">
           <button type="button" className="secondary" disabled={!i || busy} onClick={() => move(i, -1)}>Move up</button>

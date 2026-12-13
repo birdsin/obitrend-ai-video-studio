@@ -5,8 +5,9 @@ import {api, json} from "./session";
 import {CutPanel} from "./cut-panel";
 
 type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string};
+export type CompletedClip = Pick<Job, "id" | "created_at">;
 type Asset = {id: string; asset_id: string; name: string};
-export function RenderPanel({projectId, ratio, idea, refs}: {projectId: string; ratio: string; idea: string; refs: Asset[]}) {
+export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void}) {
   const [prompt, setPrompt] = useState(idea);
   const [asset, setAsset] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -33,6 +34,7 @@ export function RenderPanel({projectId, ratio, idea, refs}: {projectId: string; 
     void refresh();
     return () => {live = false; clearTimeout(timer);};
   }, [listUrl, running]);
+  useEffect(() => {onCompletedChange(jobs.filter(j => j.status === "completed"));}, [jobs, onCompletedChange]);
   useEffect(() => () => {if (preview) URL.revokeObjectURL(preview);}, [preview]);
 
   async function run(fn: () => Promise<void>) {

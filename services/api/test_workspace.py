@@ -201,6 +201,49 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual(self.client.get("/api/exports/"+export_id+"/download",
                          headers=self.other).status_code, 404)
 
+    def test_saved_shot_previews_restore_in_screenplay_order(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        other_project = self.project(self.other)
+        other_pid = other_project.rsplit("/", 1)[1]
+        first, second, queued, foreign = [uuid4() for _ in range(4)]
+        order_endpoint = project + "/preview-order"
+        self.assertEqual(self.client.get(order_endpoint, headers=self.owner).status_code, 409)
+        with psycopg.connect(self.database) as conn:
+            for clip, parent, owner, status in (
+                (first, pid, self.owner_id, "completed"),
+                (second, pid, self.owner_id, "completed"),
+                (queued, pid, self.owner_id, "queued"),
+                (foreign, other_pid, self.other_id, "completed"),
+            ):
+                conn.execute(
+                    """INSERT INTO render_jobs
+                       (id,project_id,owner_id,model_id,prompt,aspect_ratio,duration_seconds,request_id,status)
+                       VALUES (%s,%s,%s,%s,'Synthetic','16:9',5,%s,%s)""",
+                    (clip,parent,owner,render_store.MODEL_ID,uuid4(),status),
+                )
+        shots = [
+            {"action":"Exterior", "duration_seconds":8, "clip_id":str(second)},
+            {"action":"Interior", "duration_seconds":8, "clip_id":str(first)},
+            {"action":"Cutaway", "duration_seconds":8},
+        ]
+        screenplay = {"project_id":pid, "title":"Test film", "target_duration_seconds":24,
+                      "scenes":[{"title":"Opening", "shots":shots[:1]},
+                                {"title":"Next scene", "shots":shots[1:]}]}
+        for invalid in (foreign, queued, uuid4()):
+            shots[0]["clip_id"] = str(invalid)
+            self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 422)
+        shots[0]["clip_id"] = str(second)
+        self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 200)
+        saved = self.client.get(project, headers=self.owner).json()["screenplay"]
+        self.assertEqual(saved["scenes"][0]["shots"][0]["clip_id"], str(second))
+        self.assertEqual(saved["scenes"][1]["shots"][0]["clip_id"], str(first))
+        self.assertEqual(self.client.get(order_endpoint, headers=self.owner).json(), {
+            "clip_ids":[str(second),str(first)], "missing_shots":1,
+            "planned_seconds":24, "preview_seconds":10,
+        })
+        self.assertEqual(self.client.get(order_endpoint, headers=self.other).status_code, 404)
+
     def delete_worker(self, worker):
         with psycopg.connect(self.database) as conn:
             conn.execute("DELETE FROM render_workers WHERE id=%s", (worker,))

@@ -80,3 +80,21 @@ def save_screenplay(project_id: UUID, payload: Screenplay, owner: UUID = Depends
     if not saved:
         raise HTTPException(404, "Project not found")
     return {"saved": True}
+
+
+@router.get("/{project_id}/preview-order")
+def preview_order(project_id: UUID, owner: UUID = Depends(current_owner)):
+    project = project_store.get_project(owner, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    screenplay = project.get("screenplay")
+    if not screenplay:
+        raise HTTPException(409, "Save a screenplay before loading its preview order")
+    shots = [shot for scene in screenplay["scenes"] for shot in scene["shots"]]
+    clip_ids = [shot["clip_id"] for shot in shots if shot.get("clip_id")]
+    return {
+        "clip_ids": clip_ids,
+        "missing_shots": len(shots) - len(clip_ids),
+        "planned_seconds": screenplay["target_duration_seconds"],
+        "preview_seconds": 5 * len(clip_ids),
+    }

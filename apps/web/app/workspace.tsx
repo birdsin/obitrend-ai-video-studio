@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, auth, configured, json, loadSession } from "./session";
-import { RenderPanel } from "./render-panel";
+import { RenderPanel, type CompletedClip } from "./render-panel";
 
 const studios = [
   ["african_cinema", "African Cinema"], ["animation", "Cartoon & Animation"],
@@ -15,7 +15,7 @@ const durations = [[5,"5 seconds"],[10,"10 seconds"],[15,"15 seconds"],[20,"20 s
 const formats = [["16:9","Landscape"],["9:16","Portrait"],["1:1","Square"],["4:5","Portrait"]];
 const kinds = ["character", "location", "wardrobe", "vehicle", "prop"];
 type Reference = {id: string; asset_id: string; kind: string; name: string; locked: boolean};
-type Shot = {duration_seconds: number; action: string; dialogue: string; camera: string; reference_ids: string[]};
+type Shot = {duration_seconds: number; action: string; dialogue: string; camera: string; reference_ids: string[]; clip_id?: string | null};
 type Scene = {title: string; location_id: string | null; shots: Shot[]};
 type Screenplay = {project_id: string; title: string; language: string; aspect_ratio: string; target_duration_seconds: number; scenes: Scene[]};
 type Project = {id: string; title: string; studio: string; aspect_ratio: string; target_duration_seconds: number; prompt?: string; screenplay?: Screenplay};
@@ -125,6 +125,7 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
   const [scenes, setScenes] = useState<Scene[]>(project.screenplay?.scenes ?? [scene()]);
   const [language, setLanguage] = useState(project.screenplay?.language ?? (project.studio === "african_cinema" ? "Nigerian English and Pidgin" : "English"));
   const [refs, setRefs] = useState<Reference[]>([]);
+  const [completedClips, setCompletedClips] = useState<CompletedClip[]>([]);
   const [kind, setKind] = useState("character");
   const [name, setName] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -192,7 +193,7 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
     <div className="controls">
       <label>Dialogue language<input maxLength={120} value={language} onChange={e => {setLanguage(e.target.value); setDirty(true);}} /></label>
       <button type="button" className="secondary" disabled={busy} onClick={() => {
-        if (scenes.some(s => s.shots.some(x => x.action.trim() || x.dialogue.trim() || x.camera.trim() || x.reference_ids.length)) &&
+        if (scenes.some(s => s.shots.some(x => x.action.trim() || x.dialogue.trim() || x.camera.trim() || x.reference_ids.length || x.clip_id)) &&
             !window.confirm("Replace your current shot list with a blank 12-second plan?")) return;
         void action(async () => {
           const p: Plan = await api("/projects/plan", json("POST", {duration_seconds: project.target_duration_seconds, shot_seconds: 12}));
@@ -234,6 +235,15 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
             <label>Action<textarea maxLength={8000} value={x.action} onChange={e => updateShot(xi, {...x, action: e.target.value})} /></label>
             <label>Dialogue<textarea maxLength={4000} value={x.dialogue} onChange={e => updateShot(xi, {...x, dialogue: e.target.value})} /></label>
             <label>Camera<input maxLength={1000} value={x.camera} onChange={e => updateShot(xi, {...x, camera: e.target.value})} /></label>
+            <label>Selected preview clip<select aria-label={`Scene ${si + 1}, shot ${xi + 1} preview clip`}
+              value={x.clip_id ?? ""} onChange={e => updateShot(xi, {...x, clip_id: e.target.value || null})}>
+              <option value="">No preview assigned</option>
+              {x.clip_id && !completedClips.some(c => c.id === x.clip_id) &&
+                <option value={x.clip_id}>Saved preview · {x.clip_id.slice(0, 8)}</option>}
+              {completedClips.map(c => <option key={c.id} value={c.id}>
+                {new Date(c.created_at).toLocaleString()} · {c.id.slice(0, 8)}
+              </option>)}
+            </select></label>
             <div className="refChecks">{refs.map(r => <label key={r.id}><input type="checkbox" checked={x.reference_ids.includes(r.id)} onChange={e => updateShot(xi, {...x, reference_ids: e.target.checked ? [...x.reference_ids, r.id] : x.reference_ids.filter(id => id !== r.id)})} />{r.name}</label>)}</div>
             {s.shots.length > 1 && <button type="button" className="secondary" onClick={() => updateScene(si, {...s, shots: s.shots.filter((_,i) => i !== xi)})}>Remove shot</button>}
           </details>)}
@@ -246,7 +256,8 @@ function Editor({project, setDirty}: {project: Project; setDirty: (dirty: boolea
       </div></fieldset>
     </form>
     <p ref={status} className="notice" tabIndex={-1} role="status">{notice}</p>
+    <p className="fineprint">Preview clips are five seconds each. Assigning one does not change the planned shot length. Save the screenplay to keep the selections.</p>
     <p className="fineprint">Locked references are saved with the shot plan. Visual consistency still depends on the rendering model.</p>
-    <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} />
+    <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} onCompletedChange={setCompletedClips} />
   </>;
 }

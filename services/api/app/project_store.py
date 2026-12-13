@@ -98,6 +98,15 @@ def save_screenplay(owner_id: UUID, project_id: UUID, screenplay):
             for shot in scene.shots:
                 if any(ref_id not in refs for ref_id in shot.reference_ids):
                     raise ValueError("Shot references must belong to this project")
+        clip_ids = {shot.clip_id for scene in screenplay.scenes for shot in scene.shots if shot.clip_id}
+        if clip_ids:
+            matching = conn.execute(
+                """SELECT id FROM render_jobs WHERE id=ANY(%s) AND project_id=%s AND owner_id=%s
+                   AND status='completed' AND aspect_ratio=%s""",
+                (list(clip_ids), project_id, owner_id, screenplay.aspect_ratio),
+            ).fetchall()
+            if {row["id"] for row in matching} != clip_ids:
+                raise ValueError("Shot previews must be completed clips from this project")
         conn.execute(
             "UPDATE projects SET screenplay=%s WHERE id=%s AND owner_id=%s",
             (Jsonb(screenplay.model_dump(mode="json")), project_id, owner_id),

@@ -8,6 +8,7 @@ class FilmShot(BaseModel):
     dialogue: str = Field(default="", max_length=4000)
     camera: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    clip_id: UUID | None = None
 
 class Scene(BaseModel):
     title: str = Field(min_length=1, max_length=160)
