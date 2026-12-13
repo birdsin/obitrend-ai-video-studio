@@ -23,3 +23,6 @@ app.include_router(media_router, prefix="/api")
 
 from app.routes.references import router as references_router
 app.include_router(references_router, prefix="/api")
+
+from app.routes.screenplays import router as screenplays_router
+app.include_router(screenplays_router, prefix="/api")
