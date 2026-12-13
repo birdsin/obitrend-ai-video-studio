@@ -1,6 +1,9 @@
-from uuid import uuid4
+from uuid import UUID
+from typing import Literal
+from app.auth import current_owner
+from app import project_store
 from dataclasses import asdict
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.film_planner import plan_shots
 
@@ -10,7 +13,7 @@ class ProjectCreate(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     studio: str = "african_cinema"
     target_duration_seconds: int = Field(default=60, ge=5, le=7200)
-    aspect_ratio: str = "16:9"
+    aspect_ratio: Literal["16:9", "9:16", "1:1", "4:5"] = "16:9"
 
 class PlanRequest(BaseModel):
     duration_seconds: int = Field(ge=5, le=7200)
@@ -22,8 +25,19 @@ def create_plan(payload: PlanRequest):
     return {"duration_seconds": payload.duration_seconds, "shots": [asdict(s) for s in shots]}
 
 @router.post("")
-def create_project(payload: ProjectCreate):
-    return {"id": str(uuid4()), "status": "draft", **payload.model_dump()}
+def create_project(payload: ProjectCreate, owner: UUID = Depends(current_owner)):
+    return project_store.create_project(owner, payload.title, payload.studio, payload.target_duration_seconds, payload.aspect_ratio)
+
+@router.get("")
+def list_projects(owner: UUID = Depends(current_owner)):
+    return project_store.list_projects(owner)
+
+@router.get("/{project_id}")
+def get_project(project_id: UUID, owner: UUID = Depends(current_owner)):
+    project = project_store.get_project(owner, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    return project
 
 from app.scene_plan import Screenplay
 from app.reference_manifest import ContinuityManifest
