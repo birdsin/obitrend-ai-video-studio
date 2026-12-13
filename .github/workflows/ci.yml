@@ -31,3 +31,7 @@ jobs:
       - run: python -m compileall -q services/api/app
       - working-directory: services/api
         run: python -c "from app.main import app; print(app.title)"
+
+      - name: Run backend regression tests
+        working-directory: services/api
+        run: python -m unittest discover -v
