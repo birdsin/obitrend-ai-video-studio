@@ -46,6 +46,28 @@ def validate(path):
         model = values.get("WAN_T2V_MODEL", "")
         if not model.startswith("/models/") or not (Path(values.get("MODEL_HOST", "")) / model.removeprefix("/models/") / "model_index.json").is_file():
             errors.append("WAN_T2V_MODEL: local model missing")
+    flags = ("GENERATION_QUEUE_ENABLED", "STUDIO_PAYMENT_INITIALIZATION_ENABLED",
+             "STUDIO_PAYMENT_VERIFICATION_ENABLED", "STUDIO_ENFORCE_GENERATION_CREDITS")
+    for key in flags:
+        if values.get(key, "false") not in ("true", "false"):
+            errors.append(key + ": expected true or false")
+    checkout = values.get(flags[1]) == "true"
+    verification = values.get(flags[2]) == "true"
+    enforcement = values.get(flags[3]) == "true"
+    if checkout and not (verification and enforcement and values.get(flags[0]) == "true"):
+        errors.append("Checkout requires verification, credit enforcement and generation queue")
+    if checkout or verification:
+        secret = values.get("STUDIO_PAYSTACK_SECRET_KEY", "")
+        if not secret.startswith(("sk_test_", "sk_live_")) or len(secret) < 24:
+            errors.append("STUDIO_PAYSTACK_SECRET_KEY: valid secret required")
+    if checkout:
+        for key, low, high in (("STUDIO_CHECKOUT_AMOUNT_KOBO",100,100000000),
+                               ("STUDIO_CHECKOUT_GENERATION_SECONDS",1,10000000)):
+            try:
+                if not low <= int(values.get(key,"")) <= high:
+                    raise ValueError()
+            except ValueError:
+                errors.append(key + ": invalid server-approved value")
     return errors
 
 if __name__ == "__main__":
