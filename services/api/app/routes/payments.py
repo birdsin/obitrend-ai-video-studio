@@ -21,3 +21,21 @@ def summary(owner: UUID = Depends(current_owner)):
             count(*) FILTER (WHERE status='pending') AS pending_count,
             count(*) FILTER (WHERE status='verified') AS verified_count
             FROM studio_payment_records WHERE owner_id=%s""", (owner,)).fetchone()
+
+@router.get("/wallet")
+def wallet(owner: UUID = Depends(current_owner)):
+    with connect() as conn:
+        return conn.execute("""SELECT
+            coalesce(sum(g.granted_seconds),0) AS granted_seconds,
+            coalesce(sum(g.remaining_seconds),0) AS available_seconds,
+            coalesce(sum(coalesce(d.reserved,0)),0) AS reserved_seconds,
+            coalesce(sum(coalesce(d.consumed,0)),0) AS consumed_seconds
+            FROM studio_generation_grants g
+            JOIN studio_payment_records p ON p.id=g.payment_id
+            LEFT JOIN LATERAL (
+                SELECT sum(b.reserved_seconds-b.released_seconds) FILTER (WHERE j.status IN ('queued','running')) AS reserved,
+                       sum(b.reserved_seconds-b.released_seconds) FILTER (WHERE j.status='succeeded') AS consumed
+                FROM studio_generation_debits b JOIN generation_jobs j ON j.id=b.job_id
+                WHERE b.payment_id=g.payment_id
+            ) d ON true
+            WHERE p.owner_id=%s AND p.status='verified'""", (owner,)).fetchone()
