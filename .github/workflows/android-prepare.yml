@@ -1,0 +1,46 @@
+name: Prepare Android project
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Deployed video studio HTTPS hostname (without scheme)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Validate deployed studio
+        env:
+          STUDIO_DOMAIN: ${{ inputs.domain }}
+        run: python3 prepare_manifest.py "$STUDIO_DOMAIN"
+      - name: Generate Gradle sources
+        run: |
+          npm install --no-save @bubblewrap/cli@1.24.1
+          npx --no-install bubblewrap update --skipVersionUpgrade
+          test -f gradlew
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-gradle-project
+          path: |
+            apps/android/
+            !apps/android/node_modules/**
+            !apps/android/**/*.jks
+            !apps/android/**/*.keystore
+            !apps/android/**/.gradle/**
+          if-no-files-found: error
