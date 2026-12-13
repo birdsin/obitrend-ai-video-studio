@@ -16,11 +16,12 @@ def run(job):
     for index, shot in enumerate(shots):
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
-        if shot["reference_ids"] or shot["duration_seconds"] > 5 or shot["dialogue"]:
-            raise RuntimeError("Reference, long-shot and dialogue rendering not supported yet")
+        max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
+        if shot["reference_ids"] or shot["duration_seconds"] > max_seconds or shot["dialogue"]:
+            raise RuntimeError("Unsupported reference, shot duration or dialogue")
         output = root / f"{index+1:04d}.mp4"
         prompt = shot["action"] + "\nCamera: " + shot["camera"]
-        cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output)]
+        cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
         with subprocess.Popen(cmd) as proc:
             try:
                 while proc.poll() is None:
