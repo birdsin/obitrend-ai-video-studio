@@ -7,6 +7,8 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  const [projects,setProjects]=useState<Project[]>([]);
  const [selected,setSelected]=useState("");
  const [title,setTitle]=useState("");
+ const [duration,setDuration]=useState(60);
+ const [ratio,setRatio]=useState("16:9");
  const [notice,setNotice]=useState("");
  const [busy,setBusy]=useState(false);
  const base=(process.env.NEXT_PUBLIC_API_URL||"")+"/api/projects";
@@ -22,7 +24,7 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
   if(!title.trim()||!accessToken||busy)return;
   setBusy(true);setNotice("");
   try{
-   const r=await fetch(base,{method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify({title:title.trim(),studio:"african_cinema",target_duration_seconds:60,aspect_ratio:"16:9"})});
+   const r=await fetch(base,{method:"POST",headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json"},body:JSON.stringify({title:title.trim(),studio:"african_cinema",target_duration_seconds:duration,aspect_ratio:ratio})});
    if(!r.ok)throw Error();
    const project:Project=await r.json();
    setProjects(old=>[project,...old]);setSelected(project.id);setTitle("");
@@ -31,6 +33,8 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  if(!accessToken)return <p>Sign in to access saved productions.</p>;
  return <section className="section"><h2>My productions</h2>
  <label>New movie title<input value={title} maxLength={160} onChange={e=>setTitle(e.target.value)}/></label>
+ <label>Movie duration<select value={duration} onChange={e=>setDuration(Number(e.target.value))}>{[5,10,15,20,30,40,50,60,300,600,1800,3600,6000,7200].map(s=><option key={s} value={s}>{s<60?s+" seconds":s/60+" minutes"}</option>)}</select></label>
+ <label>Export format<select value={ratio} onChange={e=>setRatio(e.target.value)}>{["16:9","9:16","1:1","4:5"].map(r=><option key={r}>{r}</option>)}</select></label>
  <button disabled={busy||!title.trim()} onClick={create}>Create movie project</button>
  <label>Open production<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
  <p role="status">{notice}</p>
