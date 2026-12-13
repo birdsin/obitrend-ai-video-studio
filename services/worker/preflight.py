@@ -1,0 +1,22 @@
+import os
+import shutil
+from pathlib import Path
+import torch
+
+def main():
+    if not torch.cuda.is_available():
+        raise SystemExit("CUDA GPU unavailable")
+    if not torch.cuda.is_bf16_supported():
+        raise SystemExit("GPU lacks required BF16 support")
+    for key in ("WAN_T2V_MODEL", "WAN_I2V_MODEL"):
+        value = os.getenv(key)
+        if not value or not (Path(value) / "model_index.json").is_file():
+            raise SystemExit(f"{key}: local Diffusers model required")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise SystemExit("FFmpeg and FFprobe required")
+    print("GPU:", torch.cuda.get_device_name(0))
+    print("VRAM GiB:", round(torch.cuda.get_device_properties(0).total_memory / 2**30, 2))
+    print("Basic preflight passed; actual model inference must still be tested.")
+
+if __name__ == "__main__":
+    main()
