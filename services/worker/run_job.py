@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from app.worker_queue import claim, heartbeat, finish_failed
 from app.project_store import connect
+from assemble import assemble
 
 def run(job):
     jid, attempt = job["id"], job["attempts"]
@@ -38,8 +39,16 @@ def run(job):
                 RETURNING id""",(index+1,jid,attempt)).fetchone()
             if not row:
                 raise RuntimeError("Job cancelled or lease lost")
-    # Do not report final movie success until assembly and output validation exist.
-    raise RuntimeError("Final assembly not implemented")
+    if not heartbeat(jid, attempt):
+        raise RuntimeError("Job cancelled or lease lost")
+    assemble([root / f"{i+1:04d}.mp4" for i in range(len(shots))],
+             [s["duration_seconds"] for s in shots], job["snapshot"]["aspect_ratio"], root / "final.mp4")
+    with connect() as conn:
+        row = conn.execute("""UPDATE generation_jobs SET status='succeeded', lease_until=NULL, updated_at=now()
+            WHERE id=%s AND attempts=%s AND status='running' AND NOT cancel_requested AND lease_until>now()
+            RETURNING id""", (jid, attempt)).fetchone()
+        if not row:
+            raise RuntimeError("Job cancelled or lease lost")
 
 def main():
     while True:
