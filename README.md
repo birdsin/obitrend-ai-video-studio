@@ -62,13 +62,13 @@ An HTTPS production build includes a Web App Manifest, icons and an offline mess
 
 ## Assemble and download a cut
 
-Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed five-second clips from a single project for a two-minute maximum MP4. Imported clips and AI previews can be mixed in the same cut. There is no full-length film assembly in this version. The output is private and available only after a duration and format check.
+Apply migration `004_exports.sql`, set `ENABLE_CPU_EXPORT=true` for the API and CPU worker, and run `python -m app.workers.assemble` from `services/api` on a server with FFmpeg and the shared private media volume. This worker needs no GPU. Select, reorder and join up to 24 completed clips from a single project, with a two-minute maximum MP4. Imports can be five or ten seconds; AI previews are five seconds. Imported clips and AI previews can be mixed in the same cut. There is no full-length film assembly in this version. The output is private and available only after a duration and format check.
 
-Assign completed previews to shots in the screenplay, then save it. **Use saved shot order** copies those selections into the assembly list. Unassigned shots are reported and skipped; the preview cut uses five seconds per clip, even if the screenplay calls for longer shots.
+Assign completed previews to shots in the screenplay, then save it. **Use saved shot order** copies those selections into the assembly list. Unassigned shots are reported and skipped; the preview cut uses the actual clip lengths, even if the screenplay calls for longer shots.
 
 ## Download subtitles
 
-Save a screenplay with dialogue, then choose **Download screenplay SRT** for your planned timeline or **Download saved preview SRT** for the assigned five-second clips in saved shot order. Preview subtitles only match a cut using **Use saved shot order** without reordering or trimming. Both files preserve the written dialogue and use one estimated cue per speaking shot. They do not transcribe, translate, generate speech or match it to recorded audio.
+Save a screenplay with dialogue, then choose **Download screenplay SRT** for your planned timeline or **Download saved preview SRT** for the available assigned clips in saved shot order. Preview subtitles only match a cut using **Use saved shot order** without reordering or trimming. Both files preserve the written dialogue and use one estimated cue per speaking shot. They do not transcribe, translate, generate speech or match it to recorded audio.
 
 
 ### Optional audio timeline
@@ -80,9 +80,14 @@ Apply migrations `005_soundtracks.sql` and `006_audio_layers.sql`. From **Assemb
 
 In a private test environment set `ENABLE_MP4_IMPORT=true` on the API, install FFmpeg with libx264 and ffprobe, and mount the same private media path as for export. No new database migration is needed. For an Internet-facing deployment, isolate the media processing runtime, keep FFmpeg patched, and use a reverse proxy with a 20 MiB request body limit and CPU/memory/process limits on the service. Imports default to off; each API process allows two concurrent uploads, and each account can save up to 24 imports per day.
 
-In a landscape or portrait project choose **Import your own MP4**. Use footage you have permission to upload: an H.264 MP4 of 5–30 seconds, at most 20 MiB, 1920 pixels on either edge, 2,073,600 pixels total and 60 fps. Set **Trim start** (in seconds, with up to three decimals) to choose which five seconds to keep. Leaving it at zero keeps the opening five seconds. The local preview does not upload the file; the API checks that the whole range fits before saving it at 24 fps. Studio fits the picture with bars if needed instead of cropping it. It does not copy source audio or metadata. The result stays private, can be played or downloaded, and works for shot assignments and ordered cuts just like an AI preview. Add dialogue, music or effects through the separate WAV audio timeline.
+In a landscape or portrait project choose **Import your own MP4**. Use footage you have permission to upload: an H.264 MP4 of 5–30 seconds, at most 20 MiB, 1920 pixels on either edge, 2,073,600 pixels total and 60 fps. Set **Trim start** (in seconds, with up to three decimals) to choose which five or ten seconds to keep. Leaving trim start at zero keeps the start of the source. The local preview does not upload the file; the API checks that the whole range fits before saving it at 24 fps. Studio fits the picture with bars if needed instead of cropping it. It does not copy source audio or metadata. The result stays private, can be played or downloaded, and works for shot assignments and ordered cuts just like an AI preview. Add dialogue, music or effects through the separate WAV audio timeline.
 
 
 ### Save an unfinished cut
 
 Apply migration `007_cut_drafts.sql`. **Save cut draft** stores the clip order (including repeats) and up to four audio layers with their timing and volume in the private project. It does not export a video or edit the screenplay. After reopening the project, choose **Load saved cut**. You can keep one cut draft per project; if it changed elsewhere, Studio asks you to load that version before overwriting it.
+
+
+### Mixed clip lengths
+
+Stop the API and workers before applying migration `008_mixed_clip_lengths.sql`, then restart them from the same revision. Existing five-second clips, cut drafts and export records are preserved. The import form defaults to five seconds and can keep ten when enough footage remains after the trim start. The assembled cut and preview subtitles use the actual clip lengths, without changing the planned screenplay runtime. Cuts remain capped at 120 seconds.

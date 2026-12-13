@@ -10,19 +10,20 @@ def timestamp(seconds: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},000"
 
 
-def render_srt(screenplay: dict, timeline: SubtitleTimeline) -> str:
+def render_srt(screenplay: dict, timeline: SubtitleTimeline, clip_lengths: dict[str, int] | None = None) -> str:
     """Build one cue per speaking shot over its full estimated time range.
 
     Screenplay time includes all shots, including silent ones. Preview time
-    includes only assigned clips, in saved shot order, at five seconds each.
+    includes only assigned clips, in saved shot order, using each available clip’s actual length.
     """
     elapsed = 0
     cues = []
     for scene in screenplay["scenes"]:
         for shot in scene["shots"]:
-            if timeline == "preview" and not shot.get("clip_id"):
+            length = (clip_lengths or {}).get(shot.get("clip_id")) if timeline == "preview" else shot["duration_seconds"]
+            if not length:
                 continue
-            end = elapsed + (5 if timeline == "preview" else shot["duration_seconds"])
+            end = elapsed + length
             # A blank line terminates an SRT cue. Keep every nonblank spoken line
             # as written and normalize only line endings and blank separators.
             lines = [line for line in shot.get("dialogue", "").splitlines() if line.strip()]

@@ -46,6 +46,7 @@ import_slots = BoundedSemaphore(2)
 async def import_generation(
     project_id: UUID, request: Request,
     trim_start_ms: Annotated[int, Query(ge=0, le=clip_import.MAX_START_MS)] = 0,
+    duration_seconds: Literal["5", "10"] = "5",
     owner: UUID = Depends(current_owner),
 ):
     project = await run_in_threadpool(get_project, owner, project_id)
@@ -71,7 +72,7 @@ async def import_generation(
                         raise HTTPException(413, "Choose an MP4 up to 20 MiB")
                     await run_in_threadpool(upload.write, part)
             return await run_in_threadpool(
-                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"], trim_start_ms
+                clip_import.save, source, upload_dir, owner, project_id, project["aspect_ratio"], trim_start_ms, int(duration_seconds)
             )
     except TimeoutError as exc:
         raise HTTPException(408, "The upload took too long. Try again with a smaller MP4") from exc

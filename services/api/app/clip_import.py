@@ -12,7 +12,8 @@ from app.render_store import JOB_FIELDS, RenderError
 MODEL_ID = "imported-mp4"
 MAX_BYTES = 20 * 1024 * 1024
 MAX_START_MS = 25_000
-CLIP_SECONDS = 5
+DEFAULT_CLIP_SECONDS = 5
+IMPORT_LENGTHS = (5, 10)
 DIMENSIONS = {"16:9": (1280, 720), "9:16": (720, 1280)}
 
 
@@ -43,7 +44,10 @@ def probe(path: Path):
         raise RenderError(422, "Choose an MP4 with one readable H.264 video track") from exc
 
 
-def normalize(source: Path, destination: Path, ratio: str, trim_start_ms: int = 0):
+def normalize(source: Path, destination: Path, ratio: str, trim_start_ms: int = 0,
+              duration_seconds: int = DEFAULT_CLIP_SECONDS):
+    if duration_seconds not in IMPORT_LENGTHS:
+        raise RenderError(422, "Choose a five- or ten-second clip")
     if not 0 <= trim_start_ms <= MAX_START_MS:
         raise RenderError(422, "Choose a start between 0 and 25 seconds")
     with source.open("rb") as handle:
@@ -61,8 +65,8 @@ def normalize(source: Path, destination: Path, ratio: str, trim_start_ms: int = 
             or not 2 <= track["width"] <= 1920 or not 2 <= track["height"] <= 1920
             or track["width"] * track["height"] > 1920 * 1080):
         raise RenderError(422, "Choose a 5–30 second H.264 MP4, up to 1080p at 60 fps")
-    if Fraction(trim_start_ms, 1000) + CLIP_SECONDS > min(duration, track_duration):
-        raise RenderError(422, "Choose a trim start with at least five seconds of video left")
+    if Fraction(trim_start_ms, 1000) + duration_seconds > min(duration, track_duration):
+        raise RenderError(422, f"Choose a trim start with at least {duration_seconds} seconds of video left")
     seek = f"{trim_start_ms // 1000}.{trim_start_ms % 1000:03d}"
     width, height = DIMENSIONS[ratio]
     filters = (f"setsar=1,scale={width}:{height}:force_original_aspect_ratio=decrease:"
@@ -72,18 +76,19 @@ def normalize(source: Path, destination: Path, ratio: str, trim_start_ms: int = 
         "-protocol_whitelist", "file", "-threads", "2", "-filter_threads", "1",
         "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-ss", seek, "-i", str(source),
         "-map", f"0:{track['index']}", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-an", "-sn", "-dn", "-vf", filters, "-t", "5", "-frames:v", "120",
+        "-an", "-sn", "-dn", "-vf", filters, "-t", str(duration_seconds), "-frames:v", str(duration_seconds * 24),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "2",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", str(MAX_BYTES),
         "-f", "mp4", str(destination),
     ], 30)
     output, seconds = probe(destination)
     if ((output["width"], output["height"], output.get("nb_frames"), output["codec_name"]) !=
-            (width, height, "120", "h264") or seconds != 5):
-        raise RenderError(422, "The selected five seconds could not be extracted cleanly")
+            (width, height, str(duration_seconds * 24), "h264") or seconds != duration_seconds):
+        raise RenderError(422, "The selected range could not be extracted cleanly")
 
 
-def save(source: Path, directory: Path, owner: UUID, project_id: UUID, ratio: str, trim_start_ms: int = 0):
+def save(source: Path, directory: Path, owner: UUID, project_id: UUID, ratio: str, trim_start_ms: int = 0,
+              duration_seconds: int = DEFAULT_CLIP_SECONDS):
     job_id = uuid4()
     destination = directory / f"{job_id}.mp4"
     encoded = source.with_name("normalized.mp4")
@@ -105,13 +110,13 @@ def save(source: Path, directory: Path, owner: UUID, project_id: UUID, ratio: st
             ).fetchone()["n"]
             if daily >= 24:
                 raise RenderError(429, "Daily MP4 import limit reached")
-            normalize(source, encoded, ratio, trim_start_ms)
+            normalize(source, encoded, ratio, trim_start_ms, duration_seconds)
             row = conn.execute(
                 f"""INSERT INTO render_jobs (id, project_id, owner_id, model_id, prompt,
                       aspect_ratio, duration_seconds, request_id, status, finished_at)
-                    VALUES (%s,%s,%s,%s,'Imported MP4',%s,5,%s,'completed',now())
+                    VALUES (%s,%s,%s,%s,'Imported MP4',%s,%s,%s,'completed',now())
                     RETURNING {JOB_FIELDS}""",
-                (job_id, project_id, owner, MODEL_ID, ratio, uuid4()),
+                (job_id, project_id, owner, MODEL_ID, ratio, duration_seconds, uuid4()),
             ).fetchone()
             encoded.replace(destination)
             published = True

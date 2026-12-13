@@ -2,6 +2,7 @@
 
 from psycopg.types.json import Jsonb
 
+from app.clip_timing import clip_lengths
 from app.export_store import validate_media
 from app.project_store import connect
 from app.render_store import RenderError
@@ -30,13 +31,13 @@ def get(owner, project_id):
         ratio = project(conn, owner, project_id)
         row = read(conn, owner, project_id)
         if not row:
-            return {"revision": 0, "clip_ids": [], "audio_layers": [], "updated_at": None, "warning": None}
+            return {"revision": 0, "clip_ids": [], "audio_layers": [], "updated_at": None, "warning": None, "clip_lengths": {}}
         warning = None
         try:
             validate_media(conn, owner, project_id, ratio, row["clip_ids"], row["audio_layers"])
         except RenderError as exc:
             warning = f"Some saved edits need attention before saving or exporting: {exc}"
-        return {**row, "warning": warning}
+        return {**row, "warning": warning, "clip_lengths": clip_lengths(conn, owner, project_id, ratio, row["clip_ids"])}
 
 
 def save(owner, project_id, revision, clips, layers):
@@ -55,4 +56,4 @@ def save(owner, project_id, revision, clips, layers):
                 RETURNING {FIELDS}""",
             (project_id, owner, clips, Jsonb(layers)),
         ).fetchone()
-        return {**row, "warning": None}
+        return {**row, "warning": None, "clip_lengths": clip_lengths(conn, owner, project_id, ratio, clips)}

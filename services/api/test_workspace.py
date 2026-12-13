@@ -305,6 +305,77 @@ class PostgresWorkspace(unittest.TestCase):
                 self.assertGreater(blue[2], blue[0] * 2)
                 self.assertEqual(trimmed.json()["duration_seconds"], 5)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_mixed_import_lengths_align_cut_audio_and_subtitles(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        root = Path(os.environ["PRIVATE_MEDIA_ROOT"])
+        endpoint = "/api/generations/import?project_id=" + pid
+        with patch.dict(os.environ, {"ENABLE_MP4_IMPORT": "true", "ENABLE_CPU_EXPORT": "true"}):
+            clips = []
+            for duration, color in ((10, "blue"), (5, "red")):
+                source = root / f"{color}.mp4"
+                subprocess.run([
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s=320x180:r=30:d={duration+1}",
+                    "-c:v", "libx264", "-threads", "1", str(source)
+                ], check=True, timeout=30)
+                response = self.client.post(endpoint + f"&duration_seconds={duration}",
+                                            headers=self.owner, content=source.read_bytes())
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(response.json()["duration_seconds"], duration)
+                clips.append(response.json()["id"])
+            screenplay = {"project_id": pid, "title": "Test film", "target_duration_seconds": 24,
+                          "scenes": [{"title": "Opening", "shots": [
+                              {"action": "First clip", "duration_seconds": 12, "clip_id": clips[0], "dialogue": "I don reach."},
+                              {"action": "Second clip", "duration_seconds": 12, "clip_id": clips[1], "dialogue": "Abeg wait."},
+                          ]}]}
+            self.assertEqual(self.client.put(project + "/screenplay", headers=self.owner, json=screenplay).status_code, 200)
+            order = self.client.get(project + "/preview-order", headers=self.owner).json()
+            self.assertEqual((order["clip_ids"], order["preview_seconds"], order["planned_seconds"]), (clips, 15, 24))
+            subtitles = self.client.get(project + "/subtitles.srt", params={"timeline":"preview"}, headers=self.owner)
+            self.assertIn("00:00:10,000 --> 00:00:15,000\nAbeg wait.", subtitles.text)
+            wav = io.BytesIO()
+            with wave.open(wav, "wb") as audio:
+                audio.setparams((1,2,48000,0,"NONE","not compressed"))
+                audio.writeframes(b"".join(struct.pack("<h", int(10000*math.sin(i*math.pi/10))) for i in range(96000)))
+            track = self.client.post(project + "/soundtracks?name=Tone", headers=self.owner, content=wav.getvalue())
+            self.assertEqual(track.status_code, 201, track.text)
+            layers = [{"soundtrack_id":track.json()["id"], "start_ms":12500, "volume_percent":50}]
+            draft = self.client.put("/api/exports/draft?project_id=" + pid, headers=self.owner,
+                                    json={"revision":0,"clip_ids":clips,"audio_layers":layers})
+            self.assertEqual(draft.status_code, 200, draft.text)
+            self.assertEqual(draft.json()["clip_lengths"], dict(zip(clips, (10, 5))))
+            payload = {"project_id":pid,"clip_ids":clips,"audio_layers":layers}
+            self.assertEqual(self.client.post("/api/exports", headers=self.owner,
+                             json={**payload,"audio_layers":[{**layers[0],"start_ms":15000}]}).status_code, 422)
+            self.assertEqual(self.client.post("/api/exports", headers=self.owner,
+                             json={**payload,"clip_ids":[clips[0]]*13}).status_code, 422)
+            queued = self.client.post("/api/exports", headers=self.owner, json=payload)
+            self.assertEqual(queued.status_code, 202, queued.text)
+            self.assertEqual(queued.json()["duration_seconds"], 15)
+            worker = uuid4()
+            job = export_store.claim(worker)
+            path = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
+                            audio_layers=job["audio_layers"], duration_seconds=job["duration_seconds"])
+            self.assertEqual(str(job["id"]), queued.json()["id"])
+            self.assertTrue(export_store.finish(worker, job["id"]))
+            frames = []
+            levels = []
+            for moment in (9.5, 13):
+                frames.append(subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-ss", str(moment), "-i", str(path), "-frames:v", "1",
+                    "-vf", "scale=2:2", "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-"
+                ], timeout=10)[:3])
+                pcm = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-ss", str(moment), "-i", str(path), "-t", "0.250",
+                    "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
+                ], timeout=10)
+                levels.append(max(abs(sample[0]) for sample in struct.iter_unpack("<h", pcm)))
+            self.assertGreater(frames[0][2], frames[0][0])
+            self.assertGreater(frames[1][0], frames[1][2])
+            self.assertLess(levels[0], 10)
+            self.assertGreater(levels[1], 1000)
+
     def test_cut_draft_restores_order_audio_and_protects_revisions(self):
         pid = self.project().rsplit("/", 1)[1]
         other_project = self.project(self.other).rsplit("/", 1)[1]
@@ -408,6 +479,7 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual(saved["scenes"][1]["shots"][0]["clip_id"], str(first))
         self.assertEqual(self.client.get(order_endpoint, headers=self.owner).json(), {
             "clip_ids":[str(second),str(first)], "missing_shots":1,
+            "clip_lengths": {str(second): 5, str(first): 5},
             "planned_seconds":24, "preview_seconds":10,
         })
         self.assertEqual(self.client.get(order_endpoint, headers=self.other).status_code, 404)

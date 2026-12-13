@@ -9,6 +9,7 @@ import time
 from uuid import UUID, uuid4
 
 from app import export_store
+from app.clip_timing import MAX_CUT_CLIPS, MAX_CUT_SECONDS
 
 LOG = logging.getLogger("studio.export")
 MAX_EXPORT = 192 * 1024 * 1024
@@ -16,8 +17,11 @@ MAX_EXPORT = 192 * 1024 * 1024
 
 def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
              soundtrack_id: UUID | None = None, start_ms: int = 0, volume_percent: int = 100,
-             audio_layers: list[dict] | None = None):
-    duration = 5 * len(clips)
+             audio_layers: list[dict] | None = None, duration_seconds: int | None = None):
+    duration = duration_seconds if duration_seconds is not None else 5 * len(clips)
+    if (not 1 <= len(clips) <= MAX_CUT_CLIPS or not len(clips) * 5 <= duration <= MAX_CUT_SECONDS
+            or duration > len(clips) * 10 or duration % 5):
+        raise ValueError("Invalid cut duration")
     if not 0 <= start_ms < duration * 1000 or not 0 <= volume_percent <= 100:
         raise ValueError("Invalid soundtrack timing or volume")
     layers = audio_layers or ([{"soundtrack_id":str(soundtrack_id), "start_ms":start_ms,
@@ -86,6 +90,7 @@ def assemble(root: Path, export_id: UUID, clips: list[UUID], ratio: str,
         audio = [stream for stream in info["streams"] if stream["codec_type"] == "audio"]
         seconds = float(info["format"]["duration"])
         if (abs(seconds-duration) > .1 or len(video) != 1 or video[0]["codec_name"] != "h264"
+                or abs(float(video[0]["duration"])-duration) > .1
                 or (video[0]["width"], video[0]["height"]) != expected or final.stat().st_size > MAX_EXPORT):
             raise ValueError("Output duration or format did not match the requested cut")
         if layers:
@@ -115,7 +120,8 @@ def main():
             continue
         try:
             result = assemble(root, job["id"], job["clip_ids"], job["aspect_ratio"],
-                              job["soundtrack_id"], job["audio_start_ms"], job["audio_volume_percent"], job["audio_layers"])
+                              job["soundtrack_id"], job["audio_start_ms"], job["audio_volume_percent"], job["audio_layers"],
+                              duration_seconds=job["duration_seconds"])
         except Exception as exc:
             LOG.error("Export %s did not complete (%s)", job["id"], type(exc).__name__)
             try:

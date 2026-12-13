@@ -5,15 +5,16 @@ import {api, json} from "./session";
 import {SoundtrackPicker, type AudioKind, type AudioLayerSelection} from "./soundtrack-picker";
 
 type Cut = {id: string; status: string; duration_seconds: number; error?: string; soundtrack_id?: string; audio_start_ms?: number; audio_volume_percent?: number; audio_layers?: {kind:string; start_ms:number; volume_percent:number}[]};
-type Clip = {id: string; created_at: string; model_id: string};
-type PreviewOrder = {clip_ids: string[]; missing_shots: number; planned_seconds: number; preview_seconds: number};
+type Clip = {id: string; created_at: string; model_id: string; duration_seconds: number};
+type PreviewOrder = {clip_ids: string[]; clip_lengths: Record<string,number>; missing_shots: number; planned_seconds: number; preview_seconds: number};
 type CutAudio = {soundtrack_id: string; kind: AudioKind; start_ms: number; volume_percent: number};
-type Draft = {revision: number; clip_ids: string[]; audio_layers: CutAudio[]; updated_at: string | null; warning: string | null};
+type Draft = {revision: number; clip_ids: string[]; audio_layers: CutAudio[]; updated_at: string | null; clip_lengths: Record<string,number>; warning: string | null};
 const signature = (ids: string[], layers: AudioLayerSelection[]) =>
   JSON.stringify([ids, layers.map(l => [l.id, l.kind, l.start.trim() ? Number(l.start) : "", l.volume])]);
 
 export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; clips: Clip[]; onDraftDirty: (dirty: boolean) => void}) {
   const [picked, setPicked] = useState<string[]>([]);
+  const [savedLengths, setSavedLengths] = useState<Record<string,number>>({});
   const [clip, setClip] = useState("");
   const [cuts, setCuts] = useState<Cut[]>([]);
   const [audioLayers, setAudioLayers] = useState<AudioLayerSelection[]>([]);
@@ -26,6 +27,10 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   const [notice, setNotice] = useState("");
   const path = "/exports?project_id=" + projectId;
   const draftPath = "/exports/draft?project_id=" + projectId;
+  const lengths: Record<string,number> = {...savedLengths, ...Object.fromEntries(clips.map(c => [c.id,c.duration_seconds]))};
+  const duration = picked.reduce((sum,id) => sum + (lengths[id] ?? 0), 0);
+  const missingClip = picked.some(id => !lengths[id]);
+  const invalidCut = missingClip || duration > 120;
   const active = cuts.some(c => c.status === "queued" || c.status === "running");
 
   useEffect(() => {
@@ -57,7 +62,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   function audioPayload(): CutAudio[] {
     return audioLayers.map((layer,index) => {
       const start = Math.round(Number(layer.start) * 1000);
-      if (!layer.id || !layer.start.trim() || !Number.isFinite(start) || start < 0 || start >= picked.length*5000)
+      if (!layer.id || !layer.start.trim() || !Number.isFinite(start) || start < 0 || start >= duration*1000)
         throw new Error("Layer " + (index+1) + " needs an audio file and a start time before the cut ends.");
       return {soundtrack_id:layer.id,kind:layer.kind,start_ms:start,volume_percent:layer.volume};
     });
@@ -68,6 +73,7 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
       volume:value.volume_percent,
     }));
     setPicked(draft.clip_ids);
+    setSavedLengths(draft.clip_lengths);
     setAudioLayers(layers);
     setClip("");
     setRevision(draft.revision);
@@ -75,14 +81,15 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
   }
   function label(id: string) {
     const c = clips.find(row => row.id === id);
-    return c ? (c.model_id === "imported-mp4" ? "Imported MP4 · " : "AI preview · ") + new Date(c.created_at).toLocaleString() + " · " + id.slice(0, 5) : "Clip " + id.slice(0, 5);
+    const suffix = (lengths[id] ? " · " + lengths[id] + "s" : " · unavailable");
+    return c ? (c.model_id === "imported-mp4" ? "Imported MP4 · " : "AI preview · ") + new Date(c.created_at).toLocaleString() + " · " + id.slice(0, 5) + suffix : "Clip " + id.slice(0, 5) + suffix;
   }
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>
-    <p className="fineprint">Join up to 24 completed Studio clips in order. Export a single MP4, with or without layered audio, without starting a new AI render.</p>
+    <p className="fineprint">Join up to 24 completed Studio clips in order, for up to 120 seconds. Export a single MP4, with or without layered audio, without starting a new AI render.</p>
     <p className="fineprint">Save this cut separately from your screenplay. When you reopen the project, use Load saved cut to pick up where you left off.</p>
     <div className="controls">
-      <button type="button" disabled={busy || audioBusy || !dirty} onClick={() => void action(async () => {
+      <button type="button" disabled={busy || audioBusy || !dirty || invalidCut} onClick={() => void action(async () => {
         const saved: Draft = await api(draftPath, json("PUT", {revision, clip_ids:picked, audio_layers:audioPayload()}));
         restore(saved);
         setNotice("Cut draft saved.");
@@ -104,8 +111,10 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
         const order: PreviewOrder = await api("/projects/" + projectId + "/preview-order");
         if (!order.clip_ids.length) throw new Error("Assign at least one completed preview to a shot, then save the screenplay.");
         if (order.clip_ids.length > 24) throw new Error("This screenplay has more than 24 previews. Choose a smaller set for this cut.");
+        if (order.preview_seconds > 120) throw new Error("This preview order exceeds 120 seconds. Choose a smaller set for this cut.");
         setPicked(order.clip_ids);
-        const missing = order.missing_shots ? ` ${order.missing_shots} unassigned shot(s) were skipped.` : "";
+        setSavedLengths(order.clip_lengths);
+        const missing = order.missing_shots ? ` ${order.missing_shots} shot(s) without an available clip were skipped.` : "";
         setNotice(`Loaded the saved shot order: ${order.preview_seconds}s of preview footage for a ${order.planned_seconds}s plan.${missing}`);
       });
     }}>Use saved shot order</button>
@@ -115,8 +124,9 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
         <label>Completed clip<select value={clip} onChange={e => setClip(e.target.value)}>
           <option value="">Choose a clip</option>{clips.map(c => <option key={c.id} value={c.id}>{label(c.id)}</option>)}
         </select></label>
-        <button type="button" className="secondary" disabled={!clip || picked.length >= 24 || busy} onClick={() => setPicked(old => [...old, clip])}>Add to cut</button>
+        <button type="button" className="secondary" disabled={!clip || picked.length >= 24 || duration + (lengths[clip] ?? 0) > 120 || busy} onClick={() => setPicked(old => [...old, clip])}>Add to cut</button>
       </div>}
+      {picked.length > 0 && <p className="fineprint">{missingClip ? "Remove unavailable clips to save or export." : `Cut length: ${duration}s / 120s`}</p>}
       <ol>{picked.map((id,i) => <li key={id+":"+i} className="shotCard">{label(id)}
         <div className="controls">
           <button type="button" className="secondary" disabled={!i || busy} onClick={() => move(i, -1)}>Move up</button>
@@ -125,11 +135,11 @@ export function CutPanel({projectId, clips, onDraftDirty}: {projectId: string; c
         </div>
       </li>)}</ol>
       <SoundtrackPicker projectId={projectId} layers={audioLayers} setLayers={setAudioLayers} onBusy={setAudioBusy} />
-      <button type="button" disabled={!picked.length || busy} onClick={() => void action(async () => {
+      <button type="button" disabled={!picked.length || busy || invalidCut || audioBusy} onClick={() => void action(async () => {
         const row = await api("/exports", json("POST", {project_id:projectId,clip_ids:picked,audio_layers:audioPayload()}));
         setCuts(old => [row,...old.filter(c => c.id !== row.id)]);
         setNotice("Cut queued for export.");
-      })}>Export {picked.length*5}-second MP4</button>
+      })}>Export {duration}-second MP4</button>
     </fieldset>}
     <p className="notice" role="status">{notice}</p>
     <details className="sceneCard" open>

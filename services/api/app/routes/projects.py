@@ -1,6 +1,7 @@
 from uuid import UUID
 from typing import Literal
 from app.auth import current_owner
+from app.clip_timing import MAX_CUT_CLIPS, MAX_CUT_SECONDS, clip_lengths
 from app.scene_plan import Screenplay
 from app.subtitles import SubtitleTimeline, render_srt
 from app.reference_manifest import ContinuityManifest, Reference
@@ -84,6 +85,21 @@ def save_screenplay(project_id: UUID, payload: Screenplay, owner: UUID = Depends
     return {"saved": True}
 
 
+def saved_preview(owner, project, screenplay):
+    shots = [shot for scene in screenplay["scenes"] for shot in scene["shots"]]
+    selected = [shot["clip_id"] for shot in shots if shot.get("clip_id")]
+    with project_store.connect() as conn:
+        lengths = clip_lengths(conn, owner, project["id"], project["aspect_ratio"], selected)
+    available = [id_ for id_ in selected if id_ in lengths]
+    return {
+        "clip_ids": available,
+        "clip_lengths": lengths,
+        "missing_shots": len(shots) - len(available),
+        "planned_seconds": screenplay["target_duration_seconds"],
+        "preview_seconds": sum(lengths[id_] for id_ in available),
+    }
+
+
 @router.get("/{project_id}/preview-order")
 def preview_order(project_id: UUID, owner: UUID = Depends(current_owner)):
     project = project_store.get_project(owner, project_id)
@@ -92,14 +108,7 @@ def preview_order(project_id: UUID, owner: UUID = Depends(current_owner)):
     screenplay = project.get("screenplay")
     if not screenplay:
         raise HTTPException(409, "Save a screenplay before loading its preview order")
-    shots = [shot for scene in screenplay["scenes"] for shot in scene["shots"]]
-    clip_ids = [shot["clip_id"] for shot in shots if shot.get("clip_id")]
-    return {
-        "clip_ids": clip_ids,
-        "missing_shots": len(shots) - len(clip_ids),
-        "planned_seconds": screenplay["target_duration_seconds"],
-        "preview_seconds": 5 * len(clip_ids),
-    }
+    return saved_preview(owner, project, screenplay)
 
 
 @router.get("/{project_id}/subtitles.srt", response_class=Response)
@@ -112,13 +121,15 @@ def download_subtitles(
     screenplay = project.get("screenplay")
     if not screenplay:
         raise HTTPException(409, "Save a screenplay before exporting subtitles")
+    lengths = None
     if timeline == "preview":
-        assigned = sum(bool(shot.get("clip_id")) for scene in screenplay["scenes"] for shot in scene["shots"])
-        if not assigned:
+        preview = saved_preview(owner, project, screenplay)
+        if not preview["clip_ids"]:
             raise HTTPException(409, "Assign and save preview clips before exporting preview subtitles")
-        if assigned > 24:
-            raise HTTPException(409, "Preview subtitles are available for cuts of up to 24 assigned clips")
-    content = render_srt(screenplay, timeline)
+        if len(preview["clip_ids"]) > MAX_CUT_CLIPS or preview["preview_seconds"] > MAX_CUT_SECONDS:
+            raise HTTPException(409, "Preview subtitles support up to 24 clips and 120 seconds")
+        lengths = preview["clip_lengths"]
+    content = render_srt(screenplay, timeline, lengths)
     if not content:
         raise HTTPException(409, "No saved dialogue on this timeline")
     return Response(content, media_type="text/plain; charset=utf-8", headers={

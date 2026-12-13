@@ -246,7 +246,7 @@ function Editor({project, setDirty, setCutDirty}: {project: Project; setDirty: (
               {x.clip_id && !completedClips.some(c => c.id === x.clip_id) &&
                 <option value={x.clip_id}>Saved preview · {x.clip_id.slice(0, 8)}</option>}
               {completedClips.map(c => <option key={c.id} value={c.id}>
-                {c.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(c.created_at).toLocaleString()} · {c.id.slice(0, 8)}
+                {c.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(c.created_at).toLocaleString()} · {c.duration_seconds}s · {c.id.slice(0, 8)}
               </option>)}
             </select></label>
             <div className="refChecks">{refs.map(r => <label key={r.id}><input type="checkbox" checked={x.reference_ids.includes(r.id)} onChange={e => updateShot(xi, {...x, reference_ids: e.target.checked ? [...x.reference_ids, r.id] : x.reference_ids.filter(id => id !== r.id)})} />{r.name}</label>)}</div>
@@ -263,7 +263,7 @@ function Editor({project, setDirty, setCutDirty}: {project: Project; setDirty: (
     <section aria-label="Subtitle downloads">
       <h3>Subtitles</h3>
       <p className="fineprint">Download the dialogue from the last saved screenplay without translation.
-        Screenplay timing uses planned shot lengths. Preview timing follows the saved shot order at five seconds per assigned clip.
+        Screenplay timing uses planned shot lengths. Preview timing follows the saved shot order using the actual length of each available clip.
         Neither option syncs to recorded speech.</p>
       <div className="controls">
         {(["screenplay", "preview"] as const).map(timeline => (
@@ -284,7 +284,7 @@ function Editor({project, setDirty, setCutDirty}: {project: Project; setDirty: (
       </div>
     </section>
     <p ref={status} className="notice" tabIndex={-1} role="status">{notice}</p>
-    <p className="fineprint">Preview clips are five seconds each. Assigning one does not change the planned shot length. Save the screenplay to keep the selections.</p>
+    <p className="fineprint">Clips run five or ten seconds. Assigning one does not change the planned shot length. Save the screenplay to keep the selections.</p>
     <p className="fineprint">Locked references are saved with the shot plan. Visual consistency still depends on the rendering model.</p>
     <RenderPanel projectId={project.id} ratio={project.aspect_ratio} idea={project.prompt ?? ""} refs={refs} onCompletedChange={setCompletedClips} onDraftDirty={setCutDirty} />
   </>;

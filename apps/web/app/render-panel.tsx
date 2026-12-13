@@ -4,20 +4,21 @@ import {useEffect, useRef, useState} from "react";
 import {api, json} from "./session";
 import {CutPanel} from "./cut-panel";
 
-type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string};
-export type CompletedClip = Pick<Job, "id" | "created_at" | "model_id">;
+type Job = {id: string; status: "queued" | "running" | "completed" | "failed"; error?: string; created_at: string; model_id: string; duration_seconds: number};
+export type CompletedClip = Pick<Job, "id" | "created_at" | "model_id" | "duration_seconds">;
 type Asset = {id: string; asset_id: string; name: string};
 export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, onDraftDirty}: {projectId: string; ratio: string; idea: string; refs: Asset[]; onCompletedChange: (clips: CompletedClip[]) => void; onDraftDirty: (dirty: boolean) => void}) {
   const [prompt, setPrompt] = useState(idea);
   const [asset, setAsset] = useState("");
   const [footage, setFootage] = useState<{file: File; url: string} | null>(null);
   const [trimStart, setTrimStart] = useState("0");
+  const [clipLength, setClipLength] = useState(5);
   const [sourceDuration, setSourceDuration] = useState<number | null>(null);
   const sourceVideo = useRef<HTMLVideoElement>(null);
-  const maxStart = sourceDuration === null ? 25 : Math.max(0, Math.min(25, Math.floor(sourceDuration * 1000) / 1000 - 5));
+  const maxStart = Math.max(0, Math.floor(Math.min(sourceDuration ?? 30, 30) * 1000) / 1000 - clipLength);
   const trimMs = Math.round(Number(trimStart) * 1000);
   const validTrim = Boolean(trimStart.trim()) && Number.isFinite(trimMs) && trimMs >= 0 &&
-    trimMs <= Math.round(maxStart * 1000) && (sourceDuration === null || sourceDuration >= 5);
+    trimMs <= Math.round(maxStart * 1000) && (sourceDuration === null || sourceDuration >= clipLength);
   useEffect(() => () => {if (footage) URL.revokeObjectURL(footage.url);}, [footage]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [busy, setBusy] = useState(false);
@@ -86,7 +87,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
       if (!file || busy || !validTrim) return;
       void run(async () => {
         if (file.size > 20 * 1024 * 1024) throw new Error("Choose an MP4 up to 20 MiB.");
-        const query = new URLSearchParams({project_id: projectId, trim_start_ms: String(trimMs)});
+        const query = new URLSearchParams({project_id: projectId, trim_start_ms: String(trimMs), duration_seconds: String(clipLength)});
         const job: Job = await api("/generations/import?" + query, {
           method: "POST", headers: {"Content-Type": "video/mp4"}, body: file,
         });
@@ -94,12 +95,13 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
         form.reset();
         setFootage(null);
         setTrimStart("0");
+        setClipLength(5);
         setSourceDuration(null);
-        setNotice(`MP4 imported from ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+5).toFixed(3)}s. Your clip is ready to assign or add to a cut.`);
+        setNotice(`MP4 imported from ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+clipLength).toFixed(3)}s. Your clip is ready to assign or add to a cut.`);
       });
     }}>
       <h3>Import your own MP4</h3>
-      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Pick any five-second range that fits in the source. Studio removes the original audio and fits the clip to your project without cropping.</p>
+      <p className="fineprint">H.264 MP4, 5–30 seconds, up to 20 MiB and 1080p. Pick a five- or ten-second range that fits in the source. Studio removes the original audio and fits the clip to your project without cropping.</p>
       <div className="controls">
         <label>MP4 footage<input type="file" accept="video/mp4,.mp4" disabled={busy} required
           onChange={e => {
@@ -108,6 +110,10 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
             setSourceDuration(null);
             setTrimStart("0");
           }} /></label>
+        <label>Clip length<select value={clipLength} disabled={!footage || busy}
+          onChange={e => setClipLength(Number(e.target.value))}>
+          <option value={5}>5 seconds</option><option value={10}>10 seconds</option>
+        </select></label>
         <label>Trim start (seconds)<input type="number" inputMode="decimal" min={0}
           max={maxStart.toFixed(3)} step={0.001} value={trimStart} required disabled={!footage || busy}
           onChange={e => setTrimStart(e.target.value)} /></label>
@@ -121,12 +127,12 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
           <button type="button" className="secondary" disabled={!validTrim || busy} onClick={() => {
             if (sourceVideo.current) sourceVideo.current.currentTime = trimMs / 1000;
           }}>Go to trim start</button>
-          <button type="button" className="secondary" disabled={sourceDuration < 5 || busy} onClick={() => {
+          <button type="button" className="secondary" disabled={sourceDuration < clipLength || busy} onClick={() => {
             if (sourceVideo.current) setTrimStart(Math.min(maxStart, sourceVideo.current.currentTime).toFixed(3));
           }}>Use playhead as trim start</button>
         </div>}
-        <p className="fineprint">{validTrim ? `Import range: ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+5).toFixed(3)}s`
-          : "Choose a start with at least five seconds of video left."}</p>
+        <p className="fineprint">{validTrim ? `Import range: ${(trimMs/1000).toFixed(3)}s to ${(trimMs/1000+clipLength).toFixed(3)}s`
+          : `Choose a start with at least ${clipLength} seconds of video left.`}</p>
       </div>}
       <button disabled={busy || !footage || !validTrim}>Import MP4</button>
     </form>}
@@ -135,7 +141,7 @@ export function RenderPanel({projectId, ratio, idea, refs, onCompletedChange, on
       <summary>Clip history ({jobs.length})</summary>
       <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => setJobs(await api(listUrl)))}>Refresh clips</button>
       <ul className="referenceList">{jobs.map(j => <li key={j.id} className="shotCard">
-        <p>{j.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(j.created_at).toLocaleString()} · {j.status}</p>
+        <p>{j.model_id === "imported-mp4" ? "Imported MP4" : "AI preview"} · {new Date(j.created_at).toLocaleString()} · {j.duration_seconds}s · {j.status}</p>
         {j.error && <p>{j.error}</p>}
         {j.status === "completed" && <div className="controls">
           <button className="secondary" disabled={busy} onClick={() => void run(async () => setPreview(URL.createObjectURL(await api("/generations/" + j.id + "/download", {}, true))))}>Play</button>
