@@ -28,6 +28,10 @@ def save(project_id: UUID, payload: SaveRequest, owner: UUID = Depends(current_o
         allowed = {r["asset_id"] for r in conn.execute("SELECT asset_id FROM project_references WHERE project_id=%s AND owner_id=%s", (project_id, owner)).fetchall()}
         if not refs.issubset(allowed):
             raise HTTPException(422, "Unknown project reference")
+        speakers = {shot.speaker_id for scene in doc.scenes for shot in scene.shots if shot.speaker_id}
+        characters = {r["id"] for r in conn.execute("SELECT id FROM project_references WHERE project_id=%s AND owner_id=%s AND kind='character'", (project_id, owner)).fetchall()}
+        if not speakers.issubset(characters):
+            raise HTTPException(422, "Unknown project character speaker")
         old = conn.execute("SELECT revision FROM screenplays WHERE project_id=%s AND owner_id=%s", (project_id, owner)).fetchone()
         revision = old["revision"] if old else 0
         if revision != payload.expected_revision:
