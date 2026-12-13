@@ -11,6 +11,8 @@ def enqueue(project_id: UUID, owner: UUID = Depends(current_owner)):
     if os.getenv("GENERATION_QUEUE_ENABLED") != "true":
         raise HTTPException(503, "Generation workers are not configured")
     with connect() as conn:
+        # Serialize admission across API replicas; released at transaction end.
+        conn.execute("SELECT pg_advisory_xact_lock(72841062)")
         project = conn.execute("SELECT id FROM projects WHERE id=%s AND owner_id=%s FOR UPDATE", (project_id, owner)).fetchone()
         if not project:
             raise HTTPException(404, "Project not found")
@@ -18,6 +20,20 @@ def enqueue(project_id: UUID, owner: UUID = Depends(current_owner)):
         if not script:
             raise HTTPException(409, "Save a screenplay first")
         count = sum(len(scene["shots"]) for scene in script["document"]["scenes"])
+        if conn.execute("SELECT id FROM generation_jobs WHERE project_id=%s AND status IN ('queued','running')", (project_id,)).fetchone():
+            raise HTTPException(409, "A generation job is already active")
+        try:
+            global_limit = int(os.getenv("MAX_ACTIVE_GENERATION_JOBS", "20"))
+            owner_limit = int(os.getenv("MAX_OWNER_GENERATION_JOBS", "2"))
+            if not 1 <= owner_limit <= global_limit <= 1000:
+                raise ValueError("Invalid queue limits")
+        except ValueError:
+            raise HTTPException(503, "Generation capacity is not configured correctly")
+        active = conn.execute("""SELECT count(*) AS total,
+            count(*) FILTER (WHERE owner_id=%s) AS owned
+            FROM generation_jobs WHERE status IN ('queued','running')""", (owner,)).fetchone()
+        if active["total"] >= global_limit or active["owned"] >= owner_limit:
+            raise HTTPException(429, "Generation queue capacity reached", headers={"Retry-After": "60"})
         row = conn.execute("""INSERT INTO generation_jobs
             (id, project_id, owner_id, screenplay_revision, snapshot, total_shots)
             SELECT %s, project_id, owner_id, revision, document, %s FROM screenplays
