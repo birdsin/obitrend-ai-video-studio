@@ -39,7 +39,7 @@ export default function Home() {
       if (!response.ok) throw new Error("Planning service unavailable");
       const data = await response.json();
       setShots(data.shots);
-      setNotice("Timing plan ready. Sign-in and project saving are not connected yet. No video generation started.");
+      setNotice("Timing plan ready. Sign in below to create a saved production. No video generation started.");
     } catch {
       setNotice("Unable to reach the planning service. Check the API configuration.");
     } finally {
