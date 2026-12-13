@@ -9,7 +9,7 @@ from assemble import assemble
 
 def run(job):
     jid, attempt = job["id"], job["attempts"]
-    root = Path(os.environ["PRIVATE_RENDER_ROOT"]) / str(jid) / str(attempt)
+    root = Path(os.environ["PRIVATE_RENDER_ROOT"]).resolve() / str(jid) / str(attempt)
     root.mkdir(parents=True, exist_ok=True)
     renderer = Path(__file__).with_name("render.py")
     shots = [s for scene in job["snapshot"]["scenes"] for s in scene["shots"]]
@@ -136,8 +136,26 @@ def run(job):
                 raise RuntimeError("Job cancelled or lease lost")
     if not heartbeat(jid, attempt):
         raise RuntimeError("Job cancelled or lease lost")
-    assemble([root / f"{i+1:04d}.mp4" for i in range(len(shots))],
-             [s["duration_seconds"] for s in shots], job["snapshot"]["aspect_ratio"], root / "final.mp4")
+    # Keep the queue lease alive during potentially lengthy movie assembly.
+    import json
+    assembly_script = "import json,sys; from pathlib import Path; from assemble import assemble; d=json.loads(sys.stdin.read()); assemble(list(map(Path,d['clips'])),d['durations'],d['ratio'],Path(d['output']))"
+    payload = json.dumps({"clips": [str(root / f"{i+1:04d}.mp4") for i in range(len(shots))],
+                          "durations": [s["duration_seconds"] for s in shots],
+                          "ratio": job["snapshot"]["aspect_ratio"], "output": str(root / "final.mp4")})
+    with subprocess.Popen([sys.executable, "-c", assembly_script], cwd=Path(__file__).resolve().parent, stdin=subprocess.PIPE, text=True) as proc:
+        try:
+            proc.stdin.write(payload)
+            proc.stdin.close()
+            while proc.poll() is None:
+                time.sleep(5)
+                if not heartbeat(jid, attempt):
+                    raise RuntimeError("Job cancelled or lease lost during assembly")
+            if proc.returncode or not (root / "final.mp4").is_file():
+                raise RuntimeError("Movie assembly failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
     if os.getenv("ENABLE_BACKGROUND_MUSIC") == "true":
         final = root / "final.mp4"
         mixed = root / "final-mixed.mp4"
