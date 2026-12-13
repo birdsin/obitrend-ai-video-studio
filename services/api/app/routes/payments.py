@@ -39,3 +39,35 @@ def wallet(owner: UUID = Depends(current_owner)):
                 WHERE b.payment_id=g.payment_id
             ) d ON true
             WHERE p.owner_id=%s AND p.status='verified'""", (owner,)).fetchone()
+
+import os
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+from app.payment_initialization import initialize_payment
+from app.payment_verification import verify_pending_payment
+
+class CheckoutRequest(BaseModel):
+    email: str = Field(min_length=3,max_length=254)
+
+@router.post("/checkout")
+def checkout(body: CheckoutRequest, owner: UUID = Depends(current_owner)):
+    if os.getenv("STUDIO_PAYMENT_INITIALIZATION_ENABLED") != "true":
+        raise HTTPException(503,"Checkout unavailable")
+    try:
+        return initialize_payment(owner,body.email)
+    except ValueError:
+        raise HTTPException(400,"Checkout request invalid")
+    except Exception:
+        raise HTTPException(502,"Checkout could not be confirmed")
+
+@router.post("/{payment_id}/verify")
+def verify(payment_id: UUID, owner: UUID = Depends(current_owner)):
+    if os.getenv("STUDIO_PAYMENT_VERIFICATION_ENABLED") != "true":
+        raise HTTPException(503,"Verification unavailable")
+    try:
+        payment=verify_pending_payment(owner,payment_id)
+        return {"id":payment["id"],"status":payment["status"]}
+    except ValueError:
+        raise HTTPException(409,"Payment not confirmed")
+    except Exception:
+        raise HTTPException(502,"Verification temporarily unavailable")
