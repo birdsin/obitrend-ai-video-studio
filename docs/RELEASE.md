@@ -6,7 +6,7 @@ Keep development in the independent Video Studio repository. Public commits must
 | --- | --- | --- |
 | Private creator workspace | Draft history, saved screenplays, and project-owned image references | Sign in with the deployed identity provider as two accounts. Create, reopen, and download from one; verify the other cannot see it. |
 | Independent preview rendering | Optional local Wan adapter, PostgreSQL queue and owner-only MP4 downloads | Isolated CUDA host, reviewed pinned weights and dependencies, measured text-to-video and image-to-video smoke tests, configured storage and quota monitoring. |
-| Final cut | CPU-only ordered export of up to 24 completed five-second clips | Exercise the deployed export worker and confirm order, duration and playback on web and Android. |
+| Final cut | CPU-only ordered export of up to 24 completed five-second clips with one optional timed WAV soundtrack | Exercise the deployed export worker and confirm order, duration and playback on web and Android. |
 | Long form | Film planner supports up to 120-minute targets; this does not render or export that duration | Per-shot planning and approvals, resumable render graph, a timed audio/caption track, chunked upload/download and long assembly with progress. Test a multi-scene short first. |
 | Dialogue and sound | Dialogue stored as screenplay text; preview and cut are silent | Self-hosted voice and licensed audio sources, consent for any cloned voices, lip-sync and audio timing tests. |
 | Studios | Categories can create draft projects using shared tools | Verify separate animation, football, international and commercial workflows and appropriate media rights. |

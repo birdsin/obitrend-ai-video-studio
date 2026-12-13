@@ -2,14 +2,16 @@
 
 import {useEffect, useState} from "react";
 import {api, json} from "./session";
+import {SoundtrackPicker, type SoundtrackSelection} from "./soundtrack-picker";
 
-type Cut = {id: string; status: string; duration_seconds: number; error?: string};
+type Cut = {id: string; status: string; duration_seconds: number; error?: string; soundtrack_id?: string; audio_start_ms?: number; audio_volume_percent?: number};
 type Clip = {id: string; created_at: string};
 type PreviewOrder = {clip_ids: string[]; missing_shots: number; planned_seconds: number; preview_seconds: number};
 export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]}) {
   const [picked, setPicked] = useState<string[]>([]);
   const [clip, setClip] = useState("");
   const [cuts, setCuts] = useState<Cut[]>([]);
+  const [soundtrack, setSoundtrack] = useState<SoundtrackSelection>({id:"",start:"0",volume:100});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const path = "/exports?project_id=" + projectId;
@@ -47,7 +49,7 @@ export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]})
   }
 
   return <section aria-label="Assemble clips"><h3>Assemble a cut</h3>
-    <p className="fineprint">Join up to 24 completed Studio clips in order. This exports a single silent MP4 without starting a new AI render.</p>
+    <p className="fineprint">Join up to 24 completed Studio clips in order. Export a single MP4, with or without a soundtrack, without starting a new AI render.</p>
     <button type="button" className="secondary" disabled={busy} onClick={() => {
       if (picked.length && !window.confirm("Replace this cut list with the saved screenplay’s preview order?")) return;
       void action(async () => {
@@ -74,8 +76,13 @@ export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]})
           <button type="button" className="secondary" disabled={busy} onClick={() => setPicked(old => old.filter((_,index) => index !== i))}>Remove</button>
         </div>
       </li>)}</ol>
+      <SoundtrackPicker projectId={projectId} value={soundtrack} onChange={setSoundtrack} />
       <button type="button" disabled={!picked.length || busy} onClick={() => void action(async () => {
-        const row = await api("/exports", json("POST", {project_id:projectId, clip_ids:picked}));
+        const start = soundtrack.id ? Math.round(Number(soundtrack.start) * 1000) : 0;
+        if (soundtrack.id && (!soundtrack.start.trim() || !Number.isFinite(start) || start < 0 || start >= picked.length*5000))
+          throw new Error("Enter a soundtrack start time before the cut ends.");
+        const row = await api("/exports", json("POST", {project_id:projectId, clip_ids:picked,
+          soundtrack_id:soundtrack.id || null, audio_start_ms:start, audio_volume_percent:soundtrack.id ? soundtrack.volume : 100}));
         setCuts(old => [row,...old.filter(c => c.id !== row.id)]);
         setNotice("Cut queued for export.");
       })}>Export {picked.length*5}-second MP4</button>
@@ -85,7 +92,7 @@ export function CutPanel({projectId, clips}: {projectId: string; clips: Clip[]})
       <summary>Export history ({cuts.length})</summary>
       <button type="button" className="secondary" disabled={busy} onClick={() => void action(async () => setCuts(await api(path)))}>Refresh exports</button>
       <ul className="referenceList">{cuts.map(c => <li className="shotCard" key={c.id}>
-        {c.duration_seconds}s · {c.status}{c.error ? " · " + c.error : ""}
+        {c.duration_seconds}s · {c.status}{c.soundtrack_id ? ` · Soundtrack at ${(c.audio_start_ms ?? 0)/1000}s · ${c.audio_volume_percent}%` : ""}{c.error ? " · " + c.error : ""}
         {c.status === "completed" && <button className="secondary" disabled={busy} onClick={() => void action(async () => {
           const blob = await api("/exports/"+c.id+"/download", {}, true);
           const url = URL.createObjectURL(blob);

@@ -1,4 +1,7 @@
 import io
+import math
+import struct
+import wave
 import os
 import shutil
 import subprocess
@@ -19,6 +22,19 @@ from app.main import app
 from app import render_store, export_store
 from app.workers.wan import Config, infer_command, verify_output
 from app.workers.assemble import assemble
+from app.soundtrack_store import canonical_wav
+from app.render_store import RenderError
+
+
+def waveform_bytes(seconds=1, sampwidth=2):
+    buf = io.BytesIO()
+    rate = 16000
+    with wave.open(buf, "wb") as stream:
+        stream.setparams((1, sampwidth, rate, 0, "NONE", "not compressed"))
+        samples = [int(14000 * math.sin(2 * math.pi * 440 * n / rate)) for n in range(int(seconds * rate))]
+        data = struct.pack("<" + "h"*len(samples), *samples) if sampwidth == 2 else bytes([128])*len(samples)
+        stream.writeframes(data)
+    return buf.getvalue()
 
 
 class PublicRoutes(unittest.TestCase):
@@ -256,6 +272,54 @@ class PostgresWorkspace(unittest.TestCase):
         self.assertEqual(self.client.get(subtitle_endpoint, headers=self.other).status_code, 404)
 
 
+    def test_soundtracks_are_private_and_export_settings_are_persisted(self):
+        project = self.project()
+        pid = project.rsplit("/", 1)[1]
+        mine = project + "/soundtracks"
+        other_project = self.project(self.other)
+        other = other_project + "/soundtracks"
+        wav = waveform_bytes()
+        self.assertEqual(self.client.post(mine, params={"name":"Broken"}, headers=self.owner,
+                                          content=b"not audio").status_code, 415)
+        self.assertEqual(self.client.post(mine, params={"name":"No access"}, headers=self.other,
+                                          content=wav).status_code, 404)
+        own = self.client.post(mine, params={"name":"Synthetic tone"}, headers=self.owner, content=wav)
+        self.assertEqual(own.status_code, 201, own.text)
+        track = own.json()
+        self.assertEqual(track["duration_ms"], 1000)
+        tid = track["id"]
+        self.assertEqual(self.client.get(mine, headers=self.owner).json()[0]["id"], tid)
+        self.assertEqual(self.client.get(mine, headers=self.other).status_code, 404)
+        preview = self.client.get(mine + "/" + tid, headers=self.owner)
+        self.assertEqual(preview.content, wav)
+        self.assertEqual(preview.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(self.client.get(mine + "/" + tid, headers=self.other).status_code, 404)
+        foreign = self.client.post(other, params={"name":"Other tone"}, headers=self.other, content=wav)
+        self.assertEqual(foreign.status_code, 201, foreign.text)
+        clip = uuid4()
+        with psycopg.connect(self.database) as conn:
+            conn.execute("""INSERT INTO render_jobs
+                         (id,project_id,owner_id,model_id,prompt,aspect_ratio,duration_seconds,request_id,status)
+                         VALUES (%s,%s,%s,'wan2.2-ti2v-5b','Synthetic','16:9',5,%s,'completed')""",
+                         (clip,pid,self.owner_id,uuid4()))
+        payload = {"project_id":pid, "clip_ids":[str(clip)], "soundtrack_id":tid,
+                   "audio_start_ms":2500, "audio_volume_percent":37}
+        with patch.dict(os.environ, {"ENABLE_CPU_EXPORT":"true"}):
+            res = self.client.post("/api/exports", headers=self.owner,
+                                   json={**payload,"soundtrack_id":foreign.json()["id"]})
+            self.assertEqual(res.status_code, 422)
+            res = self.client.post("/api/exports", headers=self.owner, json={**payload,"audio_start_ms":5000})
+            self.assertEqual(res.status_code, 422)
+            res = self.client.post("/api/exports", headers=self.owner, json=payload)
+            self.assertEqual(res.status_code, 202, res.text)
+            same = self.client.post("/api/exports", headers=self.owner, json=payload)
+            diff = self.client.post("/api/exports", headers=self.owner, json={**payload,"audio_volume_percent":80})
+            self.assertEqual(res.json()["id"], same.json()["id"])
+            self.assertNotEqual(res.json()["id"], diff.json()["id"])
+        job = export_store.claim(uuid4())
+        self.assertEqual((str(job["soundtrack_id"]), job["audio_start_ms"], job["audio_volume_percent"]),
+                         (tid,2500,37))
+
     def delete_worker(self, worker):
         with psycopg.connect(self.database) as conn:
             conn.execute("DELETE FROM render_workers WHERE id=%s", (worker,))
@@ -305,3 +369,40 @@ class RenderOutput(unittest.TestCase):
                 frames.append(pixel[:3])
             self.assertGreater(frames[0][2], frames[0][0])
             self.assertGreater(frames[1][0], frames[1][2])
+
+    def test_pcm_wav_validation(self):
+        valid = waveform_bytes(seconds=0.2)
+        raw, duration = canonical_wav(valid)
+        self.assertEqual((raw, duration), (valid, 200))
+        for data in (b"not a WAV", valid[:-6], waveform_bytes(sampwidth=1), waveform_bytes(seconds=0.005)):
+            with self.assertRaises(RenderError):
+                canonical_wav(data)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    def test_audio_starts_at_requested_time_and_preserves_cut_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            render_dir, sound_dir = root / "renders", root / "soundtracks"
+            render_dir.mkdir()
+            sound_dir.mkdir()
+            clip, track = uuid4(), uuid4()
+            (sound_dir / f"{track}.wav").write_bytes(waveform_bytes())
+            subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-f","lavfi","-i",
+                            "color=c=blue:s=1280x720:r=24:d=5","-an","-threads","2","-c:v",
+                            "libx264","-pix_fmt","yuv420p", str(render_dir / f"{clip}.mp4")],
+                           check=True, timeout=30)
+            half = assemble(root,uuid4(),[clip],"16:9",track,2250,50)
+            full = assemble(root,uuid4(),[clip],"16:9",track,2250,100)
+
+            def rms(path, time):
+                raw = subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-ss",str(time),"-i",str(path),
+                                      "-t","0.12","-map","0:a:0","-f","s16le","-acodec","pcm_s16le","-"],
+                                     check=True, capture_output=True, timeout=30).stdout
+                values = [v[0] for v in struct.iter_unpack("<h",raw)]
+                self.assertTrue(values)
+                return math.sqrt(sum(x*x for x in values) / len(values))
+
+            self.assertLess(rms(half,2.0),10)
+            self.assertGreater(rms(half,2.30),4000)
+            self.assertLess(rms(half,3.5),10)
+            self.assertAlmostEqual(rms(half,2.55)/rms(full,2.55),0.5,delta=0.04)

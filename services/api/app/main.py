@@ -24,3 +24,6 @@ app.include_router(media_router, prefix="/api")
 
 from app.routes.exports import router as exports_router
 app.include_router(exports_router, prefix="/api")
+
+from app.routes.soundtracks import router as soundtracks_router
+app.include_router(soundtracks_router, prefix="/api")

@@ -17,6 +17,9 @@ router = APIRouter(prefix="/exports", tags=["exports"])
 class ExportRequest(BaseModel):
     project_id: UUID
     clip_ids: list[UUID] = Field(min_length=1, max_length=24)
+    soundtrack_id: UUID | None = None
+    audio_start_ms: int = Field(default=0, ge=0, lt=120000, strict=True)
+    audio_volume_percent: int = Field(default=100, ge=0, le=100, strict=True)
 
 
 @router.post("", status_code=202)
@@ -24,7 +27,8 @@ def start_export(payload: ExportRequest, owner: UUID = Depends(current_owner)):
     if os.getenv("ENABLE_CPU_EXPORT", "") != "true":
         raise HTTPException(503, "The CPU export worker is not enabled")
     try:
-        return export_store.enqueue(owner, payload.project_id, payload.clip_ids)
+        return export_store.enqueue(owner, payload.project_id, payload.clip_ids,
+                                    payload.soundtrack_id, payload.audio_start_ms, payload.audio_volume_percent)
     except RenderError as exc:
         raise HTTPException(exc.code, str(exc)) from exc
 
