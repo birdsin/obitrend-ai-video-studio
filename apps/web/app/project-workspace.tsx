@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import ReferencePanel from "./reference-panel";
+import SceneEditor from "./scene-editor";
 
 type Project={id:string;title:string;target_duration_seconds:number;aspect_ratio:string};
 export default function ProjectWorkspace({accessToken}:{accessToken:string}){
@@ -11,6 +12,8 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  const [ratio,setRatio]=useState("16:9");
  const [notice,setNotice]=useState("");
  const [busy,setBusy]=useState(false);
+ const [refs,setRefs]=useState<{asset_id:string;name:string}[]>([]);
+ const active=projects.find(p=>p.id===selected);
  const base=(process.env.NEXT_PUBLIC_API_URL||"")+"/api/projects";
  useEffect(()=>{
   const controller=new AbortController();
@@ -20,6 +23,14 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
    .then(setProjects).catch(()=>{if(!controller.signal.aborted)setNotice("Could not load projects.");});
   return ()=>controller.abort();
  },[base,accessToken]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  setRefs([]);
+  if(selected&&accessToken)fetch(base+"/"+selected+"/references",{headers:{Authorization:"Bearer "+accessToken},signal:controller.signal})
+   .then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{if(!controller.signal.aborted)setRefs(data);})
+   .catch(()=>{if(!controller.signal.aborted)setNotice("Unable to load screenplay references.");});
+  return ()=>controller.abort();
+ },[base,selected,accessToken]);
  async function create(){
   if(!title.trim()||!accessToken||busy)return;
   setBusy(true);setNotice("");
@@ -39,5 +50,6 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  <label>Open production<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
  <p role="status">{notice}</p>
  {selected && <ReferencePanel key={selected} projectId={selected} accessToken={accessToken}/>}
+ {active && <SceneEditor key={active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/>}
  </section>;
 }
