@@ -13,6 +13,7 @@ def run(job):
     root.mkdir(parents=True, exist_ok=True)
     renderer = Path(__file__).with_name("render.py")
     shots = [s for scene in job["snapshot"]["scenes"] for s in scene["shots"]]
+    restored_prefix = 0
     for index, shot in enumerate(shots):
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
@@ -21,6 +22,39 @@ def run(job):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
         output = root / f"{index+1:04d}.mp4"
         checkpoint = output.with_suffix(".complete")
+        # Restore only a contiguous, verified prefix from a previous attempt.
+        if attempt > 1 and (index == 0 or restored_prefix == index):
+            import hashlib
+            import shutil
+            for previous_attempt in range(attempt - 1, 0, -1):
+                previous = root.parent / str(previous_attempt) / output.name
+                marker = previous.with_suffix(".complete")
+                if not previous.is_file() or not marker.is_file():
+                    continue
+                expected = marker.read_text(encoding="ascii").strip()
+                digest = hashlib.sha256()
+                with previous.open("rb") as source, output.open("wb") as destination:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                        destination.write(chunk)
+                if digest.hexdigest() != expected or not output.stat().st_size:
+                    output.unlink(missing_ok=True)
+                    continue
+                if not heartbeat(jid, attempt):
+                    raise RuntimeError("Job cancelled or lease lost")
+                with connect() as conn:
+                    row = conn.execute("""UPDATE generation_jobs SET completed_shots=%s, updated_at=now()
+                        WHERE id=%s AND attempts=%s AND status='running' AND NOT cancel_requested AND lease_until>now()
+                        RETURNING id""", (index+1,jid,attempt)).fetchone()
+                    if not row:
+                        raise RuntimeError("Job cancelled or lease lost")
+                temporary = checkpoint.with_suffix(".tmp")
+                temporary.write_text(expected, encoding="ascii")
+                temporary.replace(checkpoint)
+                restored_prefix += 1
+                break
+            if restored_prefix == index + 1:
+                continue
         # A marker is published only after all shot processing and database progress succeed.
         prompt = shot["action"] + "\nCamera: " + shot["camera"]
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
