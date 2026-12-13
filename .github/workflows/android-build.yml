@@ -1,0 +1,32 @@
+name: Android package build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Check generated Android project
+        run: |
+          test -f gradlew || { echo "Generate and commit the Bubblewrap Android project using the deployed HTTPS domain first."; exit 1; }
+          test -f twa-manifest.json
+      - name: Build unsigned release packages
+        run: bash ./gradlew --no-daemon assembleRelease bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obitrend-android-release-unsigned
+          path: |
+            apps/android/**/build/outputs/apk/release/*.apk
+            apps/android/**/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
