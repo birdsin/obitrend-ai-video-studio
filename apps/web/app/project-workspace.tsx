@@ -4,6 +4,7 @@ import ReferencePanel from "./reference-panel";
 import SceneEditor from "./scene-editor";
 import GenerationPanel from "./generation-panel";
 import UsagePanel from "./usage-panel";
+import WalletPanel from "./wallet-panel";
 
 type Project={id:string;title:string;target_duration_seconds:number;aspect_ratio:string};
 export default function ProjectWorkspace({accessToken}:{accessToken:string}){
@@ -45,6 +46,7 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  }
  if(!accessToken)return <p>Sign in to access saved productions.</p>;
  return <section className="section"><h2>My productions</h2>
+ <WalletPanel accessToken={accessToken}/>
  <label>New movie title<input value={title} maxLength={160} onChange={e=>setTitle(e.target.value)}/></label>
  <label>Movie duration<select value={duration} onChange={e=>setDuration(Number(e.target.value))}>{[5,10,15,20,30,40,50,60,300,600,1800,3600,6000,7200].map(s=><option key={s} value={s}>{s<60?s+" seconds":s/60+" minutes"}</option>)}</select></label>
  <label>Export format<select value={ratio} onChange={e=>setRatio(e.target.value)}>{["16:9","9:16","1:1","4:5"].map(r=><option key={r}>{r}</option>)}</select></label>
