@@ -26,8 +26,10 @@ def render(args):
     from diffusers.utils import export_to_video, load_image
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU required")
-    if not torch.cuda.is_bf16_supported():
-        raise RuntimeError("CUDA BF16 support required")
+    native = torch.cuda.get_device_capability()[0] >= 8
+    if not native and os.getenv("WAN_EXPERIMENTAL_FP16") != "true":
+        raise RuntimeError("Native BF16 or explicit experimental FP16 required")
+    dtype = torch.bfloat16 if native else torch.float16
     steps = int(os.getenv("WAN_INFERENCE_STEPS", "30"))
     if not 15 <= steps <= 50:
         raise ValueError("WAN_INFERENCE_STEPS must be between 15 and 50")
@@ -37,7 +39,7 @@ def render(args):
     cls = WanImageToVideoPipeline if args.image else WanPipeline
     started = time.monotonic()
     torch.cuda.reset_peak_memory_stats()
-    key = (str(model.resolve()), bool(args.image))
+    key = (str(model.resolve()), bool(args.image), str(dtype))
     cache_hit = _cached_key == key and _cached_pipe is not None
     if _cached_key != key or _cached_pipe is None:
         import gc
@@ -45,7 +47,7 @@ def render(args):
         _cached_key = None
         gc.collect()
         torch.cuda.empty_cache()
-        pipe = cls.from_pretrained(str(model), torch_dtype=torch.bfloat16, local_files_only=True)
+        pipe = cls.from_pretrained(str(model), torch_dtype=dtype, local_files_only=True)
         pipe.enable_model_cpu_offload()
         if os.getenv("WAN_VAE_TILING", "true") == "true":
             enable_tiling = getattr(pipe.vae, "enable_tiling", None)
