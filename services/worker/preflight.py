@@ -10,7 +10,7 @@ def main():
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise SystemExit("CUDA GPU unavailable")
-    if not torch.cuda.is_bf16_supported():
+    if torch.cuda.get_device_capability()[0] < 8 and os.getenv("WAN_EXPERIMENTAL_FP16") != "true":
         raise SystemExit("GPU lacks required BF16 support")
     for key in (("WAN_T2V_MODEL",) if args.text_only else ("WAN_T2V_MODEL", "WAN_I2V_MODEL")):
         value = os.getenv(key)
