@@ -9,7 +9,7 @@ import time
 
 def main():
     root = Path(__file__).resolve().parent
-    subprocess.run([sys.executable, str(root / "preflight.py")], check=True)
+    subprocess.run([sys.executable, str(root / "preflight.py"), "--text-only"], check=True)
     with tempfile.TemporaryDirectory(prefix="studio-gpu-test-") as directory:
         output = Path(directory) / "test.mp4"
         started = time.monotonic()
