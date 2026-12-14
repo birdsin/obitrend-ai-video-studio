@@ -1,0 +1,6 @@
+# Install only after sandbox verification and production approval.
+# Replace /opt/obitrend-ai-video-studio with the actual checkout path.
+# Install in the authorized deployment operator's crontab.
+# Ensure Docker access and a private writable log directory.
+# Uncomment to enable every 15 minutes:
+# */15 * * * * /bin/bash /opt/obitrend-ai-video-studio/infra/reconcile_payments.sh >> /opt/obitrend-ai-video-studio/infra/payment-reconcile.log 2>&1
