@@ -1,5 +1,6 @@
 """Download public model weights into an existing free test environment."""
 import argparse
+import os
 import shutil
 from pathlib import Path
 
@@ -14,7 +15,7 @@ def main():
     if len(args.revision)!=40 or any(c not in "0123456789abcdef" for c in args.revision):
         parser.error("Use a pinned 40-character commit SHA")
     import torch
-    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+    if not torch.cuda.is_available() or (torch.cuda.get_device_capability()[0] < 8 and os.getenv("WAN_EXPERIMENTAL_FP16") != "true"):
         raise SystemExit("Compatible CUDA BF16 GPU required before download")
     target = Path(args.destination).expanduser().resolve()
     target.mkdir(parents=True,exist_ok=True)
