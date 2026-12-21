@@ -13,11 +13,17 @@ class FilmShot(BaseModel):
     end_state: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
 
+    visual_anchor: Literal["auto", "previous_frame", "independent"] = "auto"
     timed_direction: str = Field(default="", max_length=6000)
     speech_language: str = Field(default="", max_length=120)
 
     @model_validator(mode="after")
     def validate_direction(self):
+        if self.visual_anchor == "previous_frame":
+            if self.reference_ids:
+                raise ValueError("Previous-frame continuity cannot be replaced by a shot image")
+            if not self.start_state.strip() or not self.end_state.strip():
+                raise ValueError("Mark the starting route and destination for a continuation")
         if self.timed_direction.strip():
             cursor = 0
             for line in self.timed_direction.strip().splitlines():
@@ -40,6 +46,12 @@ class Scene(BaseModel):
     weather: str = Field(default="", max_length=500)
     location_id: UUID | None = None
     shots: list[FilmShot] = Field(min_length=1, max_length=600)
+
+    @model_validator(mode="after")
+    def check_scene_start(self):
+        if self.shots[0].visual_anchor == "previous_frame":
+            raise ValueError("A scene's first shot cannot continue a previous frame")
+        return self
 
 class Screenplay(BaseModel):
     project_id: UUID
