@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
@@ -8,10 +9,35 @@ class FilmShot(BaseModel):
     dialogue: str = Field(default="", max_length=4000)
     speaker_id: UUID | None = None
     camera: str = Field(default="", max_length=1000)
+    start_state: str = Field(default="", max_length=1000)
+    end_state: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+    timed_direction: str = Field(default="", max_length=6000)
+    speech_language: str = Field(default="", max_length=120)
+
+    @model_validator(mode="after")
+    def validate_direction(self):
+        if self.timed_direction.strip():
+            cursor = 0
+            for line in self.timed_direction.strip().splitlines():
+                match = re.fullmatch(r"\s*(\d{1,2})\s*-\s*(\d{1,2})\s*\|\s*(\S.*)", line)
+                if not match:
+                    raise ValueError("Use start-end | action on each timing line")
+                start, end = map(int, match.group(1, 2))
+                if start != cursor or not start < end <= self.duration_seconds:
+                    raise ValueError("Timed action must be ordered with no gaps or overlaps")
+                cursor = end
+            if cursor != self.duration_seconds:
+                raise ValueError("Timed action must reach the end of the shot")
+        if self.dialogue.strip() and (self.timed_direction.strip() or self.speech_language.strip()):
+            if not self.speaker_id or not self.speech_language.strip():
+                raise ValueError("Directed dialogue needs a named speaker and explicit language")
+        return self
 
 class Scene(BaseModel):
     title: str = Field(min_length=1, max_length=160)
+    weather: str = Field(default="", max_length=500)
     location_id: UUID | None = None
     shots: list[FilmShot] = Field(min_length=1, max_length=600)
 

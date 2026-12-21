@@ -7,6 +7,7 @@ from pathlib import Path
 from app.worker_queue import claim, heartbeat, finish_failed
 from app.project_store import connect
 from assemble import assemble
+from shot_input import extract_last_frame, visual_prompt
 
 def check_disk(root):
     minimum = int(os.getenv("MIN_RENDER_FREE_BYTES", str(5 * 1024**3)))
@@ -26,15 +27,49 @@ def run_inner(job, persistent):
     root.mkdir(parents=True, exist_ok=True)
     check_disk(root)
     renderer = Path(__file__).with_name("render.py")
-    shots = [s for scene in job["snapshot"]["scenes"] for s in scene["shots"]]
+    shot_scenes = [(shot, scene) for scene in job["snapshot"]["scenes"] for shot in scene["shots"]]
+    shots = [shot for shot, _ in shot_scenes]
+    locations = {}
     restored_prefix = 0
-    for index, shot in enumerate(shots):
+    for index, (shot, scene) in enumerate(shot_scenes):
+        weather = scene.get("weather", "")
         check_disk(root)
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
+        location_id = scene.get("location_id")
+        location = None
+        if location_id:
+            if location_id not in locations:
+                with connect() as conn:
+                    locations[location_id] = conn.execute(
+                        """SELECT name, description FROM project_references
+                           WHERE asset_id=%s AND project_id=%s AND owner_id=%s AND kind='location'""",
+                        (location_id, job["project_id"], job["owner_id"]),
+                    ).fetchone()
+            location = locations[location_id]
+            if location is None:
+                raise RuntimeError("Approved scene location unavailable")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
         if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
+        voice = None
+        if shot["dialogue"]:
+            language = shot.get("speech_language", "").strip()
+            if language and not shot.get("speaker_id"):
+                raise RuntimeError("Language-locked dialogue requires a named character")
+            voice = None if language else os.environ.get("DEFAULT_VOICE_MODEL")
+            if shot.get("speaker_id"):
+                from voice_registry import resolve_voice
+                with connect() as conn:
+                    speaker = conn.execute("""SELECT id FROM project_references
+                        WHERE id=%s AND project_id=%s AND owner_id=%s AND kind='character'""",
+                        (shot["speaker_id"], job["project_id"], job["owner_id"])).fetchone()
+                if not speaker:
+                    raise RuntimeError("Speaker is not a project character")
+                voice = str(resolve_voice(Path(os.environ["VOICE_REGISTRY_PATH"]),
+                    Path(os.environ["VOICE_MODEL_ROOT"]), str(job["project_id"]), str(shot["speaker_id"]), language=language))
+            if not voice:
+                raise RuntimeError("No voice configured")
         output = root / f"{index+1:04d}.mp4"
         checkpoint = output.with_suffix(".complete")
         # Restore only a contiguous, verified prefix from a previous attempt.
@@ -71,7 +106,7 @@ def run_inner(job, persistent):
             if restored_prefix == index + 1:
                 continue
         # A marker is published only after all shot processing and database progress succeed.
-        prompt = shot["action"] + "\nCamera: " + shot["camera"]
+        prompt = visual_prompt(shot, weather=weather, location=location)
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
         if shot["reference_ids"]:
             if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
@@ -86,11 +121,7 @@ def run_inner(job, persistent):
             image = Path(os.environ["PRIVATE_MEDIA_ROOT"]) / str(asset)
             if not ref or not image.is_file():
                 raise RuntimeError("Approved reference unavailable")
-            if ref["locked"]:
-                prompt += ("\nApproved continuity reference: " + ref["kind"] + " — " + ref["name"]
-                           + "\n" + ref["description"]
-                           + "\nPreserve visible identity, proportions, clothing, colors and architecture where applicable. Do not redesign the approved reference.")
-                cmd[cmd.index("--prompt")+1] = prompt
+            cmd[cmd.index("--prompt")+1] = visual_prompt(shot, reference=ref, weather=weather, location=location)
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
         elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
@@ -104,10 +135,8 @@ def run_inner(job, persistent):
             if not scene_start:
                 previous = root / f"{index:04d}.mp4"
                 frame = root / f"{index:04d}-continuity.png"
-                subprocess.run(["ffmpeg","-nostdin","-y","-sseof","-0.15","-i",str(previous),
-                                "-map","0:v:0","-frames:v","1",str(frame)],check=True,timeout=30)
-                if not frame.is_file():
-                    raise RuntimeError("Continuity frame extraction failed")
+                extract_last_frame(previous, frame)
+                cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True, weather=weather, location=location)
                 cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
                 cmd.extend(["--image",str(frame)])
         # Retry renderer failures only; never retry cancellation or lease loss.
@@ -148,19 +177,6 @@ def run_inner(job, persistent):
                 raise RuntimeError("Renderer failed after three attempts")
             time.sleep(5)
         if shot["dialogue"]:
-            voice = os.environ.get("DEFAULT_VOICE_MODEL")
-            if shot.get("speaker_id"):
-                from voice_registry import resolve_voice
-                with connect() as conn:
-                    speaker = conn.execute("""SELECT id FROM project_references
-                        WHERE id=%s AND project_id=%s AND owner_id=%s AND kind='character'""",
-                        (shot["speaker_id"], job["project_id"], job["owner_id"])).fetchone()
-                if not speaker:
-                    raise RuntimeError("Speaker is not a project character")
-                voice = str(resolve_voice(Path(os.environ["VOICE_REGISTRY_PATH"]),
-                    Path(os.environ["VOICE_MODEL_ROOT"]), str(job["project_id"]), str(shot["speaker_id"])))
-            if not voice:
-                raise RuntimeError("No voice configured")
             voiced = output.with_suffix(".voiced.mp4")
             script = Path(__file__).with_name("dialogue_audio.py")
             cmd = [sys.executable, "-c",

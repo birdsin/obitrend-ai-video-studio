@@ -24,10 +24,18 @@ def save(project_id: UUID, payload: SaveRequest, owner: UUID = Depends(current_o
         if doc.target_duration_seconds != project["target_duration_seconds"] or doc.aspect_ratio != project["aspect_ratio"]:
             raise HTTPException(422, "Screenplay format or duration differs from project")
         refs = {r for scene in doc.scenes for shot in scene.shots for r in shot.reference_ids}
-        refs.update(scene.location_id for scene in doc.scenes if scene.location_id)
         allowed = {r["asset_id"] for r in conn.execute("SELECT asset_id FROM project_references WHERE project_id=%s AND owner_id=%s", (project_id, owner)).fetchall()}
         if not refs.issubset(allowed):
             raise HTTPException(422, "Unknown project reference")
+        scene_locations = {scene.location_id for scene in doc.scenes if scene.location_id}
+        if scene_locations:
+            allowed_locations = {r["asset_id"] for r in conn.execute(
+                """SELECT asset_id FROM project_references
+                   WHERE project_id=%s AND owner_id=%s AND kind='location'""",
+                (project_id, owner),
+            ).fetchall()}
+            if not scene_locations.issubset(allowed_locations):
+                raise HTTPException(422, "Unknown project location reference")
         speakers = {shot.speaker_id for scene in doc.scenes for shot in scene.shots if shot.speaker_id}
         characters = {r["id"] for r in conn.execute("SELECT id FROM project_references WHERE project_id=%s AND owner_id=%s AND kind='character'", (project_id, owner)).fetchall()}
         if not speakers.issubset(characters):
