@@ -4,6 +4,39 @@ import subprocess
 from PIL import Image, ImageOps
 
 
+def plan_visual_inputs(scenes, *, image_enabled, continuity_enabled):
+    """Resolve the single available visual anchor, before any shot renders."""
+    result = []
+    for scene_number, scene in enumerate(scenes, 1):
+        for shot_number, shot in enumerate(scene["shots"], 1):
+            label = f"Scene {scene_number}, shot {shot_number}: "
+            refs = shot.get("reference_ids", [])
+            anchor = shot.get("visual_anchor", "auto")
+            if anchor not in {"auto", "previous_frame", "independent"}:
+                raise ValueError(label + "Unknown visual anchor")
+            if len(refs) > 1:
+                raise ValueError(label + "This renderer cannot use multiple visual references")
+            if anchor == "previous_frame":
+                if shot_number == 1:
+                    raise ValueError(label + "A previous-frame continuation needs an earlier shot in the same scene")
+                if refs:
+                    raise ValueError(label + "A reference image would replace the required previous ending frame")
+                if not continuity_enabled or not image_enabled:
+                    raise ValueError(label + "Previous-frame image rendering is unavailable")
+                result.append("previous_frame")
+            elif refs:
+                if not image_enabled:
+                    raise ValueError(label + "Reference image rendering is unavailable")
+                result.append("reference")
+            elif anchor == "auto" and shot_number > 1 and continuity_enabled:
+                if not image_enabled:
+                    raise ValueError(label + "Previous-frame image rendering is unavailable")
+                result.append("previous_frame")
+            else:
+                result.append("text")
+    return result
+
+
 def visual_prompt(shot, reference=None, continuation=False, weather="", location=None):
     action = shot["action"].strip()
     if not action:
