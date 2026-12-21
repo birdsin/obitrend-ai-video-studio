@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from shot_input import extract_last_frame, prepare_reference, visual_prompt
+from shot_input import extract_last_frame, plan_visual_inputs, prepare_reference, visual_prompt
 
 
 class ShotInputTests(unittest.TestCase):
@@ -39,6 +39,23 @@ class ShotInputTests(unittest.TestCase):
         result = visual_prompt({"action":"Continue walking","timed_direction":timed,"dialogue":"No be so."})
         self.assertIn(timed, result)
         self.assertNotIn("No be so.", result)
+
+    def test_keeps_previous_frame_and_intentional_angle_distinct(self):
+        scenes = [{"shots": [{}, {"visual_anchor": "previous_frame"}, {"visual_anchor": "independent"}]},
+                  {"shots": [{"reference_ids": ["hospital"]}, {}]}]
+        self.assertEqual(plan_visual_inputs(scenes, image_enabled=True, continuity_enabled=True),
+                         ["text", "previous_frame", "text", "reference", "previous_frame"])
+
+    def test_preflights_reference_conflicts_and_unavailable_continuity(self):
+        for shots, enabled, error in [
+            ([{"visual_anchor": "previous_frame"}], True, "earlier shot"),
+            ([{}, {"visual_anchor": "previous_frame", "reference_ids": ["other"]}], True, "would replace"),
+            ([{}, {"visual_anchor": "previous_frame"}], False, "unavailable"),
+            ([{}, {"reference_ids": ["car", "route"]}], True, "multiple visual references"),
+        ]:
+            with self.subTest(shots=shots):
+                with self.assertRaisesRegex(ValueError, error):
+                    plan_visual_inputs([{"shots": shots}], image_enabled=True, continuity_enabled=enabled)
 
     def test_reference_does_not_stretch_or_crop(self):
         source = Image.new("RGB", (20, 40), "white")
