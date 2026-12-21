@@ -42,6 +42,23 @@ class ScreenplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "first shot"):
             Screenplay.model_validate(doc)
 
+    def test_dialogue_cue_preserves_words_and_speaker_and_rejects_bad_timing(self):
+        doc = self.document()
+        shot = doc["scenes"][0]["shots"][0]
+        speaker = uuid4()
+        words = "  No be so.\nI go wait.  "
+        shot.update(dialogue=words, speaker_id=speaker, dialogue_start_seconds=8.25)
+        result = Screenplay.model_validate(doc).scenes[0].shots[0]
+        self.assertEqual((result.dialogue, result.speaker_id, result.dialogue_start_seconds),
+                         (words, speaker, 8.25))
+        for invalid in (-0.01, 12, float("inf")):
+            shot["dialogue_start_seconds"] = invalid
+            with self.subTest(offset=invalid), self.assertRaises(ValidationError):
+                Screenplay.model_validate(doc)
+        shot.update(dialogue_start_seconds=8.25, speaker_id=None)
+        with self.assertRaisesRegex(ValidationError, "named speaker"):
+            Screenplay.model_validate(doc)
+
     def test_runtime_mismatch(self):
         doc=self.document()
         doc["target_duration_seconds"]=16
