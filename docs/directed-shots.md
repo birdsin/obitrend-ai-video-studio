@@ -16,3 +16,5 @@ without a language lock. No fall-back provider is added.
 Review the finished shot: check face and wardrobe, steps and direction,
 start and end positions, audible words, pronunciation, and silent listeners.
 Instructions and registry checks do not guarantee a model's output.
+
+For an uninterrupted walk or drive, mark the follow-on shot **Continue from actual previous ending frame** and specify the starting route and ending position. A new angle can instead be an **Intentional cut**. Mark it and supply the matching approved framing rather than forcing the previous frame. The renderer supports one visual image at a time: a new image that would replace an explicitly required previous frame is rejected before rendering, not silently substituted. Existing shots default to Automatic. This guards input selection; real route and identity continuity still requires reviewing the movie.
