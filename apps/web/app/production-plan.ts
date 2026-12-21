@@ -1,7 +1,7 @@
 export const SHOT_WORKFLOW_DURATIONS: readonly number[] = [5,10,15,20,30,40,50,60,300,600,1800,3600,6000,7200];
 export const LONG_MOVIE_DURATIONS: readonly number[] = [1200,1740,1800];
 
-export type Shot = {duration_seconds:number;action:string;dialogue:string;camera:string;reference_ids:string[];speaker_id?:string|null;start_state?:string;end_state?:string;timed_direction?:string;speech_language?:string};
+export type Shot = {duration_seconds:number;action:string;dialogue:string;camera:string;reference_ids:string[];speaker_id?:string|null;start_state?:string;end_state?:string;timed_direction?:string;speech_language?:string;visual_anchor?:"auto"|"previous_frame"|"independent"};
 export type Scene = {title:string;shots:Shot[];weather?:string;location_id?:string|null};
 export type Ref = {id?:string;asset_id:string;name:string;kind?:string};
 export function blankShot(duration_seconds:number):Shot{
