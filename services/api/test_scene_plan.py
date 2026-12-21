@@ -22,6 +22,26 @@ class ScreenplayTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     Screenplay.model_validate(doc)
 
+    def test_previous_frame_requires_a_prior_shot_and_no_replacement(self):
+        doc = self.document()
+        a, b = doc["scenes"][0]["shots"]
+        b.update(visual_anchor="previous_frame", start_state="At the first bend",
+                 end_state="At the approved entrance")
+        parsed = Screenplay.model_validate(doc)
+        self.assertEqual(parsed.scenes[0].shots[0].visual_anchor, "auto")
+        self.assertEqual(parsed.scenes[0].shots[1].visual_anchor, "previous_frame")
+        b["reference_ids"] = [uuid4()]
+        with self.assertRaisesRegex(ValidationError, "cannot be replaced"):
+            Screenplay.model_validate(doc)
+        b["reference_ids"] = []
+        b["start_state"] = ""
+        with self.assertRaisesRegex(ValidationError, "starting route"):
+            Screenplay.model_validate(doc)
+        b["start_state"] = "At the first bend"
+        doc["scenes"][0]["shots"] = [b, a]
+        with self.assertRaisesRegex(ValidationError, "first shot"):
+            Screenplay.model_validate(doc)
+
     def test_runtime_mismatch(self):
         doc=self.document()
         doc["target_duration_seconds"]=16
