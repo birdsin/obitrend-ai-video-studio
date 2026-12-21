@@ -1,8 +1,9 @@
 "use client";
+import type {Ref} from "./production-plan";
 import {useState, useEffect} from "react";
 
 type Reference = {id:string; asset_id:string; name:string; kind:string; locked:boolean};
-export default function ReferencePanel({projectId, accessToken}:{projectId:string;accessToken:string}) {
+export default function ReferencePanel({projectId,accessToken,onSaved}:{projectId:string;accessToken:string;onSaved?:(ref:Ref)=>void}) {
  const [items,setItems]=useState<Reference[]>([]);
  const [name,setName]=useState("");
  const [kind,setKind]=useState("character");
@@ -35,7 +36,7 @@ export default function ReferencePanel({projectId, accessToken}:{projectId:strin
      const asset=await upload.json();
      const result=await fetch(base+"/references",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({asset_id:asset.id,name:name.trim(),kind,locked:true})});
      if(!result.ok)throw Error("Image uploaded but reference registration failed");
-     const item=await result.json();setItems(old=>[...old,item]);setFile(null);setName("");setNotice("Reference saved.");
+     const item=await result.json();setItems(old=>[...old,item]);onSaved?.(item);setFile(null);setName("");setNotice("Reference saved.");
    }catch(e){setNotice(e instanceof Error?e.message:"Unable to save reference");}finally{setBusy(false);}
  }
  return <section className="composer"><h2>Production references</h2>

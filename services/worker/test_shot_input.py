@@ -25,6 +25,15 @@ class ShotInputTests(unittest.TestCase):
         self.assertIn("final frame", prompt)
         self.assertNotIn("Camera:", prompt)
 
+    def test_weather_and_positions_are_forwarded_but_not_dialogue(self):
+        prompt = visual_prompt({"action": "Ebuka walks", "start_state": "By the bench",
+                                "end_state": "At the door", "dialogue": "Exact speech"},
+                               weather="Light rain on the veranda")
+        self.assertIn("Light rain on the veranda", prompt)
+        self.assertIn("By the bench", prompt)
+        self.assertIn("At the door", prompt)
+        self.assertNotIn("Exact speech", prompt)
+
     def test_reference_does_not_stretch_or_crop(self):
         source = Image.new("RGB", (20, 40), "white")
         prepared = prepare_reference(source, width=80, height=40)

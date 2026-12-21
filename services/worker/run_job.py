@@ -27,12 +27,28 @@ def run_inner(job, persistent):
     root.mkdir(parents=True, exist_ok=True)
     check_disk(root)
     renderer = Path(__file__).with_name("render.py")
-    shots = [s for scene in job["snapshot"]["scenes"] for s in scene["shots"]]
+    shot_scenes = [(shot, scene) for scene in job["snapshot"]["scenes"] for shot in scene["shots"]]
+    shots = [shot for shot, _ in shot_scenes]
+    locations = {}
     restored_prefix = 0
-    for index, shot in enumerate(shots):
+    for index, (shot, scene) in enumerate(shot_scenes):
+        weather = scene.get("weather", "")
         check_disk(root)
         if not heartbeat(jid, attempt):
             raise RuntimeError("Job cancelled or lease lost")
+        location_id = scene.get("location_id")
+        location = None
+        if location_id:
+            if location_id not in locations:
+                with connect() as conn:
+                    locations[location_id] = conn.execute(
+                        """SELECT name, description FROM project_references
+                           WHERE asset_id=%s AND project_id=%s AND owner_id=%s AND kind='location'""",
+                        (location_id, job["project_id"], job["owner_id"]),
+                    ).fetchone()
+            location = locations[location_id]
+            if location is None:
+                raise RuntimeError("Approved scene location unavailable")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
         if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
@@ -72,7 +88,7 @@ def run_inner(job, persistent):
             if restored_prefix == index + 1:
                 continue
         # A marker is published only after all shot processing and database progress succeed.
-        prompt = visual_prompt(shot)
+        prompt = visual_prompt(shot, weather=weather, location=location)
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
         if shot["reference_ids"]:
             if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
@@ -87,7 +103,7 @@ def run_inner(job, persistent):
             image = Path(os.environ["PRIVATE_MEDIA_ROOT"]) / str(asset)
             if not ref or not image.is_file():
                 raise RuntimeError("Approved reference unavailable")
-            cmd[cmd.index("--prompt")+1] = visual_prompt(shot, reference=ref)
+            cmd[cmd.index("--prompt")+1] = visual_prompt(shot, reference=ref, weather=weather, location=location)
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
         elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
@@ -102,7 +118,7 @@ def run_inner(job, persistent):
                 previous = root / f"{index:04d}.mp4"
                 frame = root / f"{index:04d}-continuity.png"
                 extract_last_frame(previous, frame)
-                cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True)
+                cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True, weather=weather, location=location)
                 cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
                 cmd.extend(["--image",str(frame)])
         # Retry renderer failures only; never retry cancellation or lease loss.

@@ -4,7 +4,7 @@ import subprocess
 from PIL import Image, ImageOps
 
 
-def visual_prompt(shot, reference=None, continuation=False):
+def visual_prompt(shot, reference=None, continuation=False, weather="", location=None):
     action = shot["action"].strip()
     if not action:
         raise ValueError("Shot action must contain visible instructions")
@@ -12,6 +12,16 @@ def visual_prompt(shot, reference=None, continuation=False):
     camera = shot.get("camera", "").strip()
     if camera:
         parts.append("Camera: " + camera)
+    if location is not None:
+        parts.append("Scene location: " + location["name"])
+        if location["description"].strip():
+            parts.append(location["description"].strip())
+    if weather.strip():
+        parts.append("Scene weather (keep consistent): " + weather.strip())
+    for key, label in (("start_state", "Starting position and route"), ("end_state", "Ending position")):
+        state = shot.get(key, "").strip()
+        if state:
+            parts.append(label + ": " + state)
     if reference is not None:
         name = reference["name"]
         kind = reference["kind"]

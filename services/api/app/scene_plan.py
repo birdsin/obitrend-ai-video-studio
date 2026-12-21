@@ -8,10 +8,13 @@ class FilmShot(BaseModel):
     dialogue: str = Field(default="", max_length=4000)
     speaker_id: UUID | None = None
     camera: str = Field(default="", max_length=1000)
+    start_state: str = Field(default="", max_length=1000)
+    end_state: str = Field(default="", max_length=1000)
     reference_ids: list[UUID] = Field(default_factory=list, max_length=50)
 
 class Scene(BaseModel):
     title: str = Field(min_length=1, max_length=160)
+    weather: str = Field(default="", max_length=500)
     location_id: UUID | None = None
     shots: list[FilmShot] = Field(min_length=1, max_length=600)
 
