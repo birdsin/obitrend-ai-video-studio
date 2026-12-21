@@ -84,6 +84,7 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  {shot.speaker_id&&!voices.some(r=>r.id===shot.speaker_id)&&<option value={shot.speaker_id}>Saved speaker</option>}
  {voices.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
  <label>Exact dialogue<textarea value={shot.dialogue} maxLength={4000} onChange={e=>editShot({dialogue:e.target.value})}/></label>
+ <label>Dialogue starts at (seconds into shot)<input type="number" min={0} step={0.01} value={shot.dialogue_start_seconds??0} onChange={event=>editShot({dialogue_start_seconds:Number(event.target.value)})}/></label>
  <label>Exact spoken language<input value={shot.speech_language??""} maxLength={120} onChange={e=>editShot({speech_language:e.target.value})} placeholder="For example: Nigerian Pidgin"/></label>
  <label>Timed action, in seconds<textarea value={shot.timed_direction??""} maxLength={6000} onChange={e=>editShot({timed_direction:e.target.value})} placeholder={"0-4 | Ebuka walks to the door.\n4-12 | Ebuka stops beside it."}/></label>
  <p>Use one action per line. Begin at zero, leave no gaps, and end at this shot’s length.</p>
