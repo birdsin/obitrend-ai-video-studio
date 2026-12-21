@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feat/shot-timing-language-lock]
   workflow_dispatch:
 permissions:
   contents: read
