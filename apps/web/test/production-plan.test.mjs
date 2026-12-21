@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {blankShot, buildTimeline, directionIssue} from "../app/production-plan.ts";
+import {blankShot, buildTimeline, directionIssue, LONG_MOVIE_DURATIONS, SHOT_WORKFLOW_DURATIONS} from "../app/production-plan.ts";
 
 test("numbers shots continuously and respects variable timing across scenes", () => {
   const result = buildTimeline([
@@ -24,4 +24,16 @@ test("flags missing speech language and a skipped second", ()=>{
  assert.match(directionIssue(shot),/language/);
  assert.equal(directionIssue({...shot,speech_language:"Nigerian Pidgin"}),"");
  assert.match(directionIssue({...shot,speech_language:"Nigerian Pidgin",timed_direction:"0-1 | Walk.\n2-4 | Stop."}),/gaps/);
+});
+
+
+test("long movies preserve exact requested runtime while retaining existing shot choices", () => {
+  assert.deepEqual(LONG_MOVIE_DURATIONS, [20 * 60, 29 * 60, 30 * 60]);
+  assert.ok(SHOT_WORKFLOW_DURATIONS.includes(60));
+  for (const duration of LONG_MOVIE_DURATIONS) {
+    const shots = Array.from({length: duration / 5}, () => blankShot(5));
+    const result = buildTimeline([{title: "First scene", shots: shots.slice(0, 20)}, {title: "Rest of film", shots: shots.slice(20)}]);
+    assert.equal(result.total, duration);
+    assert.equal(result.timeline.at(-1).end, duration);
+  }
 });

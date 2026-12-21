@@ -10,6 +10,55 @@ class ScreenplayTests(unittest.TestCase):
     def test_exact_runtime(self):
         self.assertEqual(Screenplay.model_validate(self.document()).target_duration_seconds, 15)
 
+    def test_long_movie_targets_are_exact(self):
+        for seconds in (1200, 1740, 1800):
+            with self.subTest(seconds=seconds):
+                doc = self.document()
+                doc["target_duration_seconds"] = seconds
+                shots = [{"duration_seconds": 5, "action": "Continue the scene"} for _ in range(seconds // 5)]
+                doc["scenes"] = [{"title": f"Scene {i // 20 + 1}", "shots": shots[i:i+20]} for i in range(0, len(shots), 20)]
+                self.assertEqual(Screenplay.model_validate(doc).target_duration_seconds, seconds)
+                doc["scenes"][-1]["shots"][-1]["duration_seconds"] = 4
+                with self.assertRaises(ValidationError):
+                    Screenplay.model_validate(doc)
+
+    def test_previous_frame_requires_a_prior_shot_and_no_replacement(self):
+        doc = self.document()
+        a, b = doc["scenes"][0]["shots"]
+        b.update(visual_anchor="previous_frame", start_state="At the first bend",
+                 end_state="At the approved entrance")
+        parsed = Screenplay.model_validate(doc)
+        self.assertEqual(parsed.scenes[0].shots[0].visual_anchor, "auto")
+        self.assertEqual(parsed.scenes[0].shots[1].visual_anchor, "previous_frame")
+        b["reference_ids"] = [uuid4()]
+        with self.assertRaisesRegex(ValidationError, "cannot be replaced"):
+            Screenplay.model_validate(doc)
+        b["reference_ids"] = []
+        b["start_state"] = ""
+        with self.assertRaisesRegex(ValidationError, "starting route"):
+            Screenplay.model_validate(doc)
+        b["start_state"] = "At the first bend"
+        doc["scenes"][0]["shots"] = [b, a]
+        with self.assertRaisesRegex(ValidationError, "first shot"):
+            Screenplay.model_validate(doc)
+
+    def test_dialogue_cue_preserves_words_and_speaker_and_rejects_bad_timing(self):
+        doc = self.document()
+        shot = doc["scenes"][0]["shots"][0]
+        speaker = uuid4()
+        words = "  No be so.\nI go wait.  "
+        shot.update(dialogue=words, speaker_id=speaker, dialogue_start_seconds=8.25)
+        result = Screenplay.model_validate(doc).scenes[0].shots[0]
+        self.assertEqual((result.dialogue, result.speaker_id, result.dialogue_start_seconds),
+                         (words, speaker, 8.25))
+        for invalid in (-0.01, 12, float("inf")):
+            shot["dialogue_start_seconds"] = invalid
+            with self.subTest(offset=invalid), self.assertRaises(ValidationError):
+                Screenplay.model_validate(doc)
+        shot.update(dialogue_start_seconds=8.25, speaker_id=None)
+        with self.assertRaisesRegex(ValidationError, "named speaker"):
+            Screenplay.model_validate(doc)
+
     def test_runtime_mismatch(self):
         doc=self.document()
         doc["target_duration_seconds"]=16

@@ -7,7 +7,7 @@ from pathlib import Path
 from app.worker_queue import claim, heartbeat, finish_failed
 from app.project_store import connect
 from assemble import assemble
-from shot_input import extract_last_frame, visual_prompt
+from shot_input import extract_last_frame, plan_visual_inputs, visual_prompt
 
 def check_disk(root):
     minimum = int(os.getenv("MIN_RENDER_FREE_BYTES", str(5 * 1024**3)))
@@ -23,6 +23,11 @@ def run(job):
 
 def run_inner(job, persistent):
     jid, attempt = job["id"], job["attempts"]
+    anchors = plan_visual_inputs(
+        job["snapshot"]["scenes"],
+        image_enabled=os.getenv("ENABLE_IMAGE_TO_VIDEO") == "true",
+        continuity_enabled=os.getenv("ENABLE_CONTINUITY_FRAMES") == "true",
+    )
     root = Path(os.environ["PRIVATE_RENDER_ROOT"]).resolve() / str(jid) / str(attempt)
     root.mkdir(parents=True, exist_ok=True)
     check_disk(root)
@@ -50,8 +55,8 @@ def run_inner(job, persistent):
             if location is None:
                 raise RuntimeError("Approved scene location unavailable")
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
-        if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
-            raise RuntimeError("Unsupported reference, shot duration or dialogue")
+        if shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
+            raise RuntimeError("Unsupported shot duration or dialogue")
         voice = None
         if shot["dialogue"]:
             language = shot.get("speech_language", "").strip()
@@ -108,9 +113,7 @@ def run_inner(job, persistent):
         # A marker is published only after all shot processing and database progress succeed.
         prompt = visual_prompt(shot, weather=weather, location=location)
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
-        if shot["reference_ids"]:
-            if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
-                raise RuntimeError("Image rendering not enabled")
+        if anchors[index] == "reference":
             from uuid import UUID
             asset = UUID(str(shot["reference_ids"][0]))
             with connect() as conn:
@@ -124,21 +127,13 @@ def run_inner(job, persistent):
             cmd[cmd.index("--prompt")+1] = visual_prompt(shot, reference=ref, weather=weather, location=location)
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
-        elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
-            if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
-                raise RuntimeError("Continuity requires image-to-video")
-            # Only bridge shots within the same scene, never across a scene cut.
-            scene_start = index == 0 or any(
-                index == sum(len(s["shots"]) for s in job["snapshot"]["scenes"][:n])
-                for n in range(1, len(job["snapshot"]["scenes"]))
-            )
-            if not scene_start:
-                previous = root / f"{index:04d}.mp4"
-                frame = root / f"{index:04d}-continuity.png"
-                extract_last_frame(previous, frame)
-                cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True, weather=weather, location=location)
-                cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
-                cmd.extend(["--image",str(frame)])
+        elif anchors[index] == "previous_frame":
+            previous = root / f"{index:04d}.mp4"
+            frame = root / f"{index:04d}-continuity.png"
+            extract_last_frame(previous, frame)
+            cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True, weather=weather, location=location)
+            cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
+            cmd.extend(["--image", str(frame)])
         # Retry renderer failures only; never retry cancellation or lease loss.
         for retry in range(3):
             output.unlink(missing_ok=True)
@@ -180,8 +175,9 @@ def run_inner(job, persistent):
             voiced = output.with_suffix(".voiced.mp4")
             script = Path(__file__).with_name("dialogue_audio.py")
             cmd = [sys.executable, "-c",
-                   "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]))",
-                   str(output), voice, str(voiced), str(shot["duration_seconds"])]
+                   "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]),offset=float(sys.argv[5]))",
+                   str(output), voice, str(voiced), str(shot["duration_seconds"]),
+                   str(shot.get("dialogue_start_seconds", 0))]
             with subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.PIPE, text=True) as proc:
                 try:
                     proc.stdin.write(shot["dialogue"])
