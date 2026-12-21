@@ -10,6 +10,18 @@ class ScreenplayTests(unittest.TestCase):
     def test_exact_runtime(self):
         self.assertEqual(Screenplay.model_validate(self.document()).target_duration_seconds, 15)
 
+    def test_long_movie_targets_are_exact(self):
+        for seconds in (1200, 1740, 1800):
+            with self.subTest(seconds=seconds):
+                doc = self.document()
+                doc["target_duration_seconds"] = seconds
+                shots = [{"duration_seconds": 5, "action": "Continue the scene"} for _ in range(seconds // 5)]
+                doc["scenes"] = [{"title": f"Scene {i // 20 + 1}", "shots": shots[i:i+20]} for i in range(0, len(shots), 20)]
+                self.assertEqual(Screenplay.model_validate(doc).target_duration_seconds, seconds)
+                doc["scenes"][-1]["shots"][-1]["duration_seconds"] = 4
+                with self.assertRaises(ValidationError):
+                    Screenplay.model_validate(doc)
+
     def test_runtime_mismatch(self):
         doc=self.document()
         doc["target_duration_seconds"]=16
