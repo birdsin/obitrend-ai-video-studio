@@ -6,13 +6,16 @@ import torch
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--text-only', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--text-only', action='store_true')
+    modes.add_argument('--image-only', action='store_true')
     args = parser.parse_args()
     if not torch.cuda.is_available():
         raise SystemExit("CUDA GPU unavailable")
     if torch.cuda.get_device_capability()[0] < 8 and os.getenv("WAN_EXPERIMENTAL_FP16") != "true":
         raise SystemExit("GPU lacks required BF16 support")
-    for key in (("WAN_T2V_MODEL",) if args.text_only else ("WAN_T2V_MODEL", "WAN_I2V_MODEL")):
+    keys = ("WAN_T2V_MODEL",) if args.text_only else ("WAN_I2V_MODEL",) if args.image_only else ("WAN_T2V_MODEL", "WAN_I2V_MODEL")
+    for key in keys:
         value = os.getenv(key)
         if not value or not (Path(value) / "model_index.json").is_file():
             raise SystemExit(f"{key}: local Diffusers model required")

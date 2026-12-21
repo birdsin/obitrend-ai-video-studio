@@ -4,6 +4,7 @@ import os
 import time
 import json
 from pathlib import Path
+from shot_input import prepare_reference
 
 def main():
     p = argparse.ArgumentParser()
@@ -23,7 +24,8 @@ def render(args):
     global _cached_key, _cached_pipe
     import torch
     from diffusers import WanPipeline, WanImageToVideoPipeline
-    from diffusers.utils import export_to_video, load_image
+    from diffusers.utils import export_to_video
+    from PIL import Image
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU required")
     native = torch.cuda.get_device_capability()[0] >= 8
@@ -60,7 +62,8 @@ def render(args):
     kwargs = dict(prompt=args.prompt, height=480, width=832, num_frames=4 * ((args.seconds * 16 + 3) // 4) + 1,
                   num_inference_steps=steps, generator=torch.Generator(device="cuda").manual_seed(args.seed))
     if args.image:
-        kwargs["image"] = load_image(args.image).resize((832,480))
+        with Image.open(args.image) as reference:
+            kwargs["image"] = prepare_reference(reference)
     with torch.inference_mode():
         frames = pipe(**kwargs).frames[0]
     output = Path(args.output)

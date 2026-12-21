@@ -5,3 +5,5 @@ accelerate>=1.4,<2
 sentencepiece>=0.2,<1
 imageio[ffmpeg]>=2.37,<3
 ftfy>=6.3,<7
+
+Pillow>=10,<14

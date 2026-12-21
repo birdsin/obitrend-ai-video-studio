@@ -7,6 +7,7 @@ from pathlib import Path
 from app.worker_queue import claim, heartbeat, finish_failed
 from app.project_store import connect
 from assemble import assemble
+from shot_input import extract_last_frame, visual_prompt
 
 def check_disk(root):
     minimum = int(os.getenv("MIN_RENDER_FREE_BYTES", str(5 * 1024**3)))
@@ -71,7 +72,7 @@ def run_inner(job, persistent):
             if restored_prefix == index + 1:
                 continue
         # A marker is published only after all shot processing and database progress succeed.
-        prompt = shot["action"] + "\nCamera: " + shot["camera"]
+        prompt = visual_prompt(shot)
         cmd = [sys.executable, str(renderer), "--model", os.environ["WAN_T2V_MODEL"], "--prompt", prompt, "--output", str(output), "--seconds", str(shot["duration_seconds"])]
         if shot["reference_ids"]:
             if os.getenv("ENABLE_IMAGE_TO_VIDEO") != "true":
@@ -86,11 +87,7 @@ def run_inner(job, persistent):
             image = Path(os.environ["PRIVATE_MEDIA_ROOT"]) / str(asset)
             if not ref or not image.is_file():
                 raise RuntimeError("Approved reference unavailable")
-            if ref["locked"]:
-                prompt += ("\nApproved continuity reference: " + ref["kind"] + " — " + ref["name"]
-                           + "\n" + ref["description"]
-                           + "\nPreserve visible identity, proportions, clothing, colors and architecture where applicable. Do not redesign the approved reference.")
-                cmd[cmd.index("--prompt")+1] = prompt
+            cmd[cmd.index("--prompt")+1] = visual_prompt(shot, reference=ref)
             cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
             cmd.extend(["--image", str(image)])
         elif index > 0 and os.getenv("ENABLE_CONTINUITY_FRAMES") == "true":
@@ -104,10 +101,8 @@ def run_inner(job, persistent):
             if not scene_start:
                 previous = root / f"{index:04d}.mp4"
                 frame = root / f"{index:04d}-continuity.png"
-                subprocess.run(["ffmpeg","-nostdin","-y","-sseof","-0.15","-i",str(previous),
-                                "-map","0:v:0","-frames:v","1",str(frame)],check=True,timeout=30)
-                if not frame.is_file():
-                    raise RuntimeError("Continuity frame extraction failed")
+                extract_last_frame(previous, frame)
+                cmd[cmd.index("--prompt")+1] = visual_prompt(shot, continuation=True)
                 cmd[cmd.index("--model")+1] = os.environ["WAN_I2V_MODEL"]
                 cmd.extend(["--image",str(frame)])
         # Retry renderer failures only; never retry cancellation or lease loss.
