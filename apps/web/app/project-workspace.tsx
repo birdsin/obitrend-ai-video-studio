@@ -5,6 +5,7 @@ import SceneEditor from "./scene-editor";
 import GenerationPanel from "./generation-panel";
 import UsagePanel from "./usage-panel";
 import WalletPanel from "./wallet-panel";
+import {LONG_MOVIE_DURATIONS, SHOT_WORKFLOW_DURATIONS} from "./production-plan";
 import type {Ref} from "./production-plan";
 
 type Project={id:string;title:string;target_duration_seconds:number;aspect_ratio:string};
@@ -13,6 +14,7 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  const [selected,setSelected]=useState("");
  const [title,setTitle]=useState("");
  const [duration,setDuration]=useState(60);
+ const [longMovie,setLongMovie]=useState(false);
  const [ratio,setRatio]=useState("16:9");
  const [notice,setNotice]=useState("");
  const [busy,setBusy]=useState(false);
@@ -35,6 +37,11 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
    .catch(()=>{if(!controller.signal.aborted)setNotice("Unable to load screenplay references.");});
   return ()=>controller.abort();
  },[base,selected,accessToken]);
+ function chooseWorkflow(next:boolean){
+  if(next===longMovie)return;
+  setLongMovie(next);
+  setDuration(old=>next?(LONG_MOVIE_DURATIONS.some(value=>value===old)?old:LONG_MOVIE_DURATIONS[0]):(SHOT_WORKFLOW_DURATIONS.some(value=>value===old)?old:60));
+ }
  async function create(){
   if(!title.trim()||!accessToken||busy)return;
   setBusy(true);setNotice("");
@@ -48,14 +55,20 @@ export default function ProjectWorkspace({accessToken}:{accessToken:string}){
  if(!accessToken)return <p>Sign in to access saved productions.</p>;
  return <section className="section"><h2>My productions</h2>
  <WalletPanel accessToken={accessToken}/>
+ <fieldset><legend>Production workflow</legend>
+ <label><input type="radio" name="production-workflow" checked={!longMovie} onChange={()=>chooseWorkflow(false)}/>Shot-by-shot</label>
+ <label><input type="radio" name="production-workflow" checked={longMovie} onChange={()=>chooseWorkflow(true)}/>Long Movie</label>
+ <p>{longMovie?"Choose an exact runtime and submit the saved screenplay as one queued movie. Long-form visual and dialogue continuity still requires render testing.":"Direct each shot yourself, with manual control over framing, references and timing."}</p>
+ </fieldset>
  <label>New movie title<input value={title} maxLength={160} onChange={e=>setTitle(e.target.value)}/></label>
- <label>Movie duration<select value={duration} onChange={e=>setDuration(Number(e.target.value))}>{[5,10,15,20,30,40,50,60,300,600,1800,3600,6000,7200].map(s=><option key={s} value={s}>{s<60?s+" seconds":s/60+" minutes"}</option>)}</select></label>
+ <label>Movie duration<select value={duration} onChange={e=>setDuration(Number(e.target.value))}>{(longMovie?LONG_MOVIE_DURATIONS:SHOT_WORKFLOW_DURATIONS).map(s=><option key={s} value={s}>{s<60?s+" seconds":s/60+" minutes"}</option>)}</select></label>
  <label>Export format<select value={ratio} onChange={e=>setRatio(e.target.value)}>{["16:9","9:16","1:1","4:5"].map(r=><option key={r}>{r}</option>)}</select></label>
  <button disabled={busy||!title.trim()} onClick={create}>Create movie project</button>
  <label>Open production<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a project</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
  <p role="status">{notice}</p>
  {selected && <ReferencePanel key={selected} projectId={selected} accessToken={accessToken} onSaved={ref=>setRefs(old=>[...old.filter(item=>item.asset_id!==ref.asset_id),ref])}/>}
- {active && <SceneEditor key={"scene-"+active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/>}
+ {active && <div hidden={longMovie}><SceneEditor key={"scene-"+active.id} projectId={active.id} title={active.title} duration={active.target_duration_seconds} ratio={active.aspect_ratio} references={refs} accessToken={accessToken}/></div>}
+ {active && longMovie && <p>Use Shot-by-shot to review or save the screenplay for this project, then return here to queue the complete movie.</p>}
  {active && <GenerationPanel key={"generation-"+active.id} projectId={active.id} accessToken={accessToken}/>}
  {active && <UsagePanel key={"usage-"+active.id} projectId={active.id} accessToken={accessToken}/>}
  </section>;
