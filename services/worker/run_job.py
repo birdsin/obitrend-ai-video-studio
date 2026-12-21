@@ -175,8 +175,9 @@ def run_inner(job, persistent):
             voiced = output.with_suffix(".voiced.mp4")
             script = Path(__file__).with_name("dialogue_audio.py")
             cmd = [sys.executable, "-c",
-                   "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]))",
-                   str(output), voice, str(voiced), str(shot["duration_seconds"])]
+                   "import sys; from pathlib import Path; from dialogue_audio import render_dialogue; render_dialogue(Path(sys.argv[1]),sys.stdin.read(),Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]),offset=float(sys.argv[5]))",
+                   str(output), voice, str(voiced), str(shot["duration_seconds"]),
+                   str(shot.get("dialogue_start_seconds", 0))]
             with subprocess.Popen(cmd, cwd=script.parent, stdin=subprocess.PIPE, text=True) as proc:
                 try:
                     proc.stdin.write(shot["dialogue"])
