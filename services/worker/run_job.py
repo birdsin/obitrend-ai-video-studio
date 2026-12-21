@@ -52,6 +52,24 @@ def run_inner(job, persistent):
         max_seconds = 12 if os.getenv("ENABLE_EXPERIMENTAL_LONG_SHOTS") == "true" else 5
         if len(shot["reference_ids"]) > 1 or shot["duration_seconds"] > max_seconds or (shot["dialogue"] and os.getenv("ENABLE_DIALOGUE") != "true"):
             raise RuntimeError("Unsupported reference, shot duration or dialogue")
+        voice = None
+        if shot["dialogue"]:
+            language = shot.get("speech_language", "").strip()
+            if language and not shot.get("speaker_id"):
+                raise RuntimeError("Language-locked dialogue requires a named character")
+            voice = None if language else os.environ.get("DEFAULT_VOICE_MODEL")
+            if shot.get("speaker_id"):
+                from voice_registry import resolve_voice
+                with connect() as conn:
+                    speaker = conn.execute("""SELECT id FROM project_references
+                        WHERE id=%s AND project_id=%s AND owner_id=%s AND kind='character'""",
+                        (shot["speaker_id"], job["project_id"], job["owner_id"])).fetchone()
+                if not speaker:
+                    raise RuntimeError("Speaker is not a project character")
+                voice = str(resolve_voice(Path(os.environ["VOICE_REGISTRY_PATH"]),
+                    Path(os.environ["VOICE_MODEL_ROOT"]), str(job["project_id"]), str(shot["speaker_id"]), language=language))
+            if not voice:
+                raise RuntimeError("No voice configured")
         output = root / f"{index+1:04d}.mp4"
         checkpoint = output.with_suffix(".complete")
         # Restore only a contiguous, verified prefix from a previous attempt.
@@ -159,19 +177,6 @@ def run_inner(job, persistent):
                 raise RuntimeError("Renderer failed after three attempts")
             time.sleep(5)
         if shot["dialogue"]:
-            voice = os.environ.get("DEFAULT_VOICE_MODEL")
-            if shot.get("speaker_id"):
-                from voice_registry import resolve_voice
-                with connect() as conn:
-                    speaker = conn.execute("""SELECT id FROM project_references
-                        WHERE id=%s AND project_id=%s AND owner_id=%s AND kind='character'""",
-                        (shot["speaker_id"], job["project_id"], job["owner_id"])).fetchone()
-                if not speaker:
-                    raise RuntimeError("Speaker is not a project character")
-                voice = str(resolve_voice(Path(os.environ["VOICE_REGISTRY_PATH"]),
-                    Path(os.environ["VOICE_MODEL_ROOT"]), str(job["project_id"]), str(shot["speaker_id"])))
-            if not voice:
-                raise RuntimeError("No voice configured")
             voiced = output.with_suffix(".voiced.mp4")
             script = Path(__file__).with_name("dialogue_audio.py")
             cmd = [sys.executable, "-c",

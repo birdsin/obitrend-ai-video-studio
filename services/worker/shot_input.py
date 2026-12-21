@@ -22,6 +22,9 @@ def visual_prompt(shot, reference=None, continuation=False, weather="", location
         state = shot.get(key, "").strip()
         if state:
             parts.append(label + ": " + state)
+    if shot.get("timed_direction", "").strip():
+        parts.append("Follow these actions in shot-relative seconds, in order; do not skip or replay any:")
+        parts.append(shot["timed_direction"].strip())
     if reference is not None:
         name = reference["name"]
         kind = reference["kind"]

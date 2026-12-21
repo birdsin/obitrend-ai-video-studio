@@ -1,6 +1,6 @@
 "use client";
 import {useState,useEffect} from "react";
-import {buildTimeline, blankShot, type Scene, type Shot, type Ref} from "./production-plan";
+import {buildTimeline, blankShot, directionIssue, type Scene, type Shot, type Ref} from "./production-plan";
 
 export default function SceneEditor({projectId,title,duration,ratio,references=[],accessToken}:{projectId:string;title:string;duration:number;ratio:string;references?:Ref[];accessToken:string}){
  const [scenes,setScenes]=useState<Scene[]>(()=>[{title:"Scene 001",shots:Array.from({length:Math.ceil(duration/12)},(_,i)=>blankShot(Math.min(12,duration-i*12)))}]);
@@ -35,7 +35,7 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  const locations=references.filter(r=>r.kind==="location");
  const missingSpeaker=timeline.filter(s=>s.shot.dialogue.trim()&&!s.shot.speaker_id).map(s=>s.number);
  const missingAction=timeline.filter(s=>!s.shot.action.trim()).map(s=>s.number);
- const canSave=total===duration && missingAction.length===0;
+ const canSave=total===duration && missingAction.length===0 && timeline.every(s=>!directionIssue(s.shot));
  const screenplay={project_id:projectId,title,language,target_duration_seconds:duration,aspect_ratio:ratio,scenes};
 
  async function save(){
@@ -83,6 +83,10 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  {shot.speaker_id&&!voices.some(r=>r.id===shot.speaker_id)&&<option value={shot.speaker_id}>Saved speaker</option>}
  {voices.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
  <label>Exact dialogue<textarea value={shot.dialogue} maxLength={4000} onChange={e=>editShot({dialogue:e.target.value})}/></label>
+ <label>Exact spoken language<input value={shot.speech_language??""} maxLength={120} onChange={e=>editShot({speech_language:e.target.value})} placeholder="For example: Nigerian Pidgin"/></label>
+ <label>Timed action, in seconds<textarea value={shot.timed_direction??""} maxLength={6000} onChange={e=>editShot({timed_direction:e.target.value})} placeholder={"0-4 | Ebuka walks to the door.\n4-12 | Ebuka stops beside it."}/></label>
+ <p>Use one action per line. Begin at zero, leave no gaps, and end at this shot’s length.</p>
+ {directionIssue(shot)&&<p role="alert">{directionIssue(shot)}</p>}
  <label>Camera direction<textarea value={shot.camera} maxLength={1000} onChange={e=>editShot({camera:e.target.value})}/></label>
  <label>Starting position and walkway<textarea value={shot.start_state??""} maxLength={1000} onChange={e=>editShot({start_state:e.target.value})}/></label>
  <label>Ending position<textarea value={shot.end_state??""} maxLength={1000} onChange={e=>editShot({end_state:e.target.value})}/></label>
@@ -94,6 +98,9 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  {timeline.map(s=><article key={s.number}><h3>Shot {s.number} · {s.start}s–{s.end}s · {s.scene.title}</h3>
  {s.scene.weather&&<p>Weather: {s.scene.weather}</p>}<p>{s.shot.action||"Action not set."}</p>
  {s.shot.dialogue&&<p style={{whiteSpace:"pre-wrap"}}>{voices.find(r=>r.id===s.shot.speaker_id)?.name??"Speaker not assigned"}: {s.shot.dialogue}</p>}
+ {directionIssue(s.shot)&&<p>{directionIssue(s.shot)}</p>}
+ {s.shot.timed_direction&&<p style={{whiteSpace:"pre-wrap"}}>{s.shot.timed_direction}</p>}
+ {s.shot.speech_language&&<p>Spoken language: {s.shot.speech_language}</p>}
  {s.shot.start_state&&<p>Start: {s.shot.start_state}</p>}{s.shot.end_state&&<p>End: {s.shot.end_state}</p>}
  </article>)}</details><p role="status">{notice}</p>
  </section>;

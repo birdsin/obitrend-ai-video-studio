@@ -34,6 +34,12 @@ class ShotInputTests(unittest.TestCase):
         self.assertIn("At the door", prompt)
         self.assertNotIn("Exact speech", prompt)
 
+    def test_visual_prompt_contains_timing_but_not_spoken_words(self):
+        timed = "0-2 | Walk.\n2-4 | Stop."
+        result = visual_prompt({"action":"Continue walking","timed_direction":timed,"dialogue":"No be so."})
+        self.assertIn(timed, result)
+        self.assertNotIn("No be so.", result)
+
     def test_reference_does_not_stretch_or_crop(self):
         source = Image.new("RGB", (20, 40), "white")
         prepared = prepare_reference(source, width=80, height=40)
