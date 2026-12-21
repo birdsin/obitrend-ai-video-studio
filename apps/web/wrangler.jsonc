@@ -1,0 +1,7 @@
+{
+  "name": "obitrend-ai-video-studio",
+  "compatibility_date": "2026-12-21",
+  "assets": {
+    "directory": "./out"
+  }
+}
