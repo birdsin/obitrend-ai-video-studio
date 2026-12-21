@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from assemble import assemble, probe, verify_video_length
+
 from shot_input import extract_last_frame, plan_visual_inputs, prepare_reference, visual_prompt
 
 
@@ -80,6 +82,41 @@ class ShotInputTests(unittest.TestCase):
                 r, g, b = image.convert("RGB").getpixel((16, 16))
                 self.assertGreater(b, 200)
                 self.assertLess(r, 30)
+
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg unavailable")
+    def test_assembled_mp4_keeps_exact_picture_length_across_cuts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = [root / "first.mp4", root / "second.mp4"]
+            for clip, color in zip(clips, ["red", "blue"]):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                f"color=c={color}:s=32x32:r=24:d=1", "-pix_fmt", "yuv420p",
+                                str(clip)], check=True)
+            final = assemble(clips, [1, 1], "16:9", root / "final.mp4")
+            video = verify_video_length(probe(final), 2)
+            self.assertEqual(int(video["nb_frames"]), 48)
+            end_frame = root / "end.png"
+            extract_last_frame(final, end_frame)
+            with Image.open(end_frame) as frame:
+                r, _, b = frame.convert("RGB").getpixel((640, 360))
+                self.assertGreater(b, 200)
+                self.assertLess(r, 30)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg unavailable")
+    def test_audio_cannot_mask_a_short_picture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "short.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "color=c=red:s=32x32:r=24:d=0.5", "-f", "lavfi", "-i",
+                            "sine=frequency=440:duration=1", "-pix_fmt", "yuv420p", str(clip)],
+                           check=True)
+            self.assertGreaterEqual(float(probe(clip)["format"]["duration"]), 1)
+            final = root / "final.mp4"
+            with self.assertRaisesRegex(ValueError, "Shot 1: Video frames or duration"):
+                assemble([clip], [1], "16:9", final)
+            self.assertFalse(final.exists())
 
 
 if __name__ == "__main__":
