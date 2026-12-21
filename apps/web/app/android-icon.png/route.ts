@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { createElement as h } from "react";
-export const runtime = "edge";
+export const dynamic = "force-static";
 export function GET() {
  return new ImageResponse(
   h("div",{style:{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center",background:"#050507"}},
