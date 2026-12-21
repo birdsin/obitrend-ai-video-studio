@@ -35,7 +35,8 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  const locations=references.filter(r=>r.kind==="location");
  const missingSpeaker=timeline.filter(s=>s.shot.dialogue.trim()&&!s.shot.speaker_id).map(s=>s.number);
  const missingAction=timeline.filter(s=>!s.shot.action.trim()).map(s=>s.number);
- const canSave=total===duration && missingAction.length===0 && timeline.every(s=>!directionIssue(s.shot));
+ const invalidAnchor=timeline.some(({shot,shotIndex})=>shot.visual_anchor==="previous_frame"&&(shotIndex===0||shot.reference_ids.length>0||!shot.start_state?.trim()||!shot.end_state?.trim()));
+ const canSave=total===duration && missingAction.length===0 && !invalidAnchor && timeline.every(s=>!directionIssue(s.shot));
  const screenplay={project_id:projectId,title,language,target_duration_seconds:duration,aspect_ratio:ratio,scenes};
 
  async function save(){
@@ -87,6 +88,12 @@ export default function SceneEditor({projectId,title,duration,ratio,references=[
  <label>Timed action, in seconds<textarea value={shot.timed_direction??""} maxLength={6000} onChange={e=>editShot({timed_direction:e.target.value})} placeholder={"0-4 | Ebuka walks to the door.\n4-12 | Ebuka stops beside it."}/></label>
  <p>Use one action per line. Begin at zero, leave no gaps, and end at this shot’s length.</p>
  {directionIssue(shot)&&<p role="alert">{directionIssue(shot)}</p>}
+ <label>How this shot starts<select value={shot.visual_anchor??"auto"} onChange={event=>editShot({visual_anchor:event.target.value as Shot["visual_anchor"]})}>
+ <option value="auto">Automatic (existing behavior)</option>
+ <option value="previous_frame" disabled={shotIndex===0}>Continue from actual previous ending frame</option>
+ <option value="independent">Intentional cut (do not force the previous frame)</option>
+ </select></label>
+ {invalidAnchor&&<p role="alert">A previous-frame shot needs a starting route and ending position. Remove any image selected for that shot, or choose an intentional cut.</p>}
  <label>Camera direction<textarea value={shot.camera} maxLength={1000} onChange={e=>editShot({camera:e.target.value})}/></label>
  <label>Starting position and walkway<textarea value={shot.start_state??""} maxLength={1000} onChange={e=>editShot({start_state:e.target.value})}/></label>
  <label>Ending position<textarea value={shot.end_state??""} maxLength={1000} onChange={e=>editShot({end_state:e.target.value})}/></label>
